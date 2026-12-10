@@ -1,0 +1,24 @@
+# ============================================================
+# kronos_trading_bot.yml
+# MANUAL TRIGGER ONLY — No auto scheduler
+# You start this yourself every morning
+# ============================================================
+
+name: 🤖 Kronos Nifty Options Bot
+
+on:
+  # ── MANUAL ONLY ─────────────────────────────────────────
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Trading Mode'
+        required: true
+        default: 'paper'
+        type: choice
+        options:
+          - paper
+          - live
+      confirm:
+        description: 'Type YES to confirm start'
+        required: true
+        default: 'YES'
