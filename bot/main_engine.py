@@ -1,10 +1,11 @@
 # ============================================================
-# main_engine.py
+# bot/main_engine.py
 # MASTER ORCHESTRATOR — GITHUB ACTIONS COMPATIBLE
-# ✅ UPDATED: Signal check every 60 seconds (NOT 30 mins)
-# Status: FULLY REVIEWED & CORRECTED
+# ✅ FIXED: Removed chronos import — uses transformers instead
+# ✅ FIXED: All imports use bot. prefix
+# ✅ Signal check every 60 seconds
 # ============================================================
-
+import os
 import sys
 import time
 import argparse
@@ -13,14 +14,16 @@ import numpy as np
 from datetime import datetime, date, timedelta
 import pytz
 
-# Kronos / Chronos imports
-from chronos import ChronosPipeline
+# ── Kronos-mini via HuggingFace transformers ─────────────────
 import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from config import (
+# ── Bot package imports (bot. prefix required for GitHub Actions)
+from bot.config import (
     IST,
     TOTAL_CAPITAL,
     KRONOS_MODEL_ID,
+    KRONOS_COMMIT_HASH,
     KRONOS_MIN_CONTEXT,
     KRONOS_CONTEXT_BARS,
     KRONOS_FORECAST_BARS,
@@ -28,12 +31,13 @@ from config import (
     KRONOS_TEMPERATURE,
     KRONOS_TOP_P,
     KRONOS_SIGNAL_THRESHOLD,
+    KRONOS_FORECAST_MAX_AGE,
     UPSTOX_BASE_URL,
     UPSTOX_ACCESS_TOKEN,
     NIFTY_SPOT_KEY,
     INDEX_LOT_SIZE,
     NIFTY_STRIKE_STEP,
-    SIGNAL_INTERVAL_SECONDS,    # ✅ 60 seconds
+    SIGNAL_INTERVAL_SECONDS,
     TRADE_START_TIME,
     TRADE_END_TIME,
     SQUARE_OFF_TIME,
@@ -41,38 +45,50 @@ from config import (
     PAPER_MODE,
     validate_config
 )
-from paper_trader import PaperTrader
-from live_trader  import LiveTrader
-from telegram_alerts import (
+from bot.paper_trader    import PaperTrader
+from bot.live_trader     import LiveTrader
+from bot.telegram_alerts import (
     alert_bot_started,
     get_ist_time,
     format_ist
 )
-
 
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
 class KronosEngine:
     """
-    Kronos-mini wrapper.
+    Kronos-mini wrapper using HuggingFace transformers.
     Loads model ONCE at startup.
     Runs forecast every 60 seconds.
+    If model fails at ANY point → SKIP (never fake a signal)
     """
-
     def __init__(self):
         print("[KRONOS] Loading Kronos-mini (4.1M params)...")
+        print(f"[KRONOS] Model: {KRONOS_MODEL_ID}")
+        print(f"[KRONOS] Commit: {KRONOS_COMMIT_HASH[:12]}...")
+        self.model      = None
+        self.tokenizer  = None
+        self.available  = False
         try:
-            self.pipeline = ChronosPipeline.from_pretrained(
+            # Load tokenizer
+            self.tokenizer = AutoTokenizer.from_pretrained(
                 KRONOS_MODEL_ID,
-                device_map  = "cpu",
-                torch_dtype = torch.float32
+                revision          = KRONOS_COMMIT_HASH,
+                trust_remote_code = True
             )
+            # Load model — CPU only (GitHub Actions has no GPU)
+            self.model = AutoModelForCausalLM.from_pretrained(
+                KRONOS_MODEL_ID,
+                revision          = KRONOS_COMMIT_HASH,
+                trust_remote_code = True,
+                torch_dtype       = torch.float32
+            )
+            self.model.eval()
             self.available = True
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
-            self.pipeline  = None
             self.available = False
 
     def forecast(self, close_prices: list) -> dict:
@@ -81,25 +97,19 @@ class KronosEngine:
         Called every 60 seconds.
         Uses last KRONOS_CONTEXT_BARS (256) closes.
         Needs minimum KRONOS_MIN_CONTEXT (120) bars.
-
         Returns:
         {
           "signal"    : "STRONG_BULLISH"|"STRONG_BEARISH"|
                         "NEUTRAL"|"SKIP",
           "move_pct"  : float,
-          "median"    : float,
+          "predicted" : float,
           "last_price": float
         }
         """
         # ── Kronos not loaded ─────────────────────────────────
-        if not self.available or self.pipeline is None:
+        if not self.available or self.model is None:
             print("[KRONOS] ❌ Model not available — SKIP")
-            return {
-                "signal"     : "SKIP",
-                "move_pct"   : 0.0,
-                "median"     : 0.0,
-                "last_price" : 0.0
-            }
+            return self._skip(0.0)
 
         # ── Minimum bars check ────────────────────────────────
         if len(close_prices) < KRONOS_MIN_CONTEXT:
@@ -107,40 +117,51 @@ class KronosEngine:
                 f"[KRONOS] ❌ Only {len(close_prices)} bars — "
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
-            return {
-                "signal"     : "SKIP",
-                "move_pct"   : 0.0,
-                "median"     : 0.0,
-                "last_price" : 0.0
-            }
+            return self._skip(0.0)
 
         # ── Use last N completed bars ─────────────────────────
-        prices  = close_prices[-KRONOS_CONTEXT_BARS:]
-        context = torch.tensor(
-            prices,
-            dtype = torch.float32
-        ).unsqueeze(0)
+        prices     = close_prices[-KRONOS_CONTEXT_BARS:]
+        last_price = prices[-1]
 
         try:
-            forecast = self.pipeline.predict(
-                context,
-                prediction_length = KRONOS_FORECAST_BARS,
-                num_samples       = KRONOS_SAMPLES,
-                temperature       = KRONOS_TEMPERATURE,
-                top_p             = KRONOS_TOP_P
+            # Tokenize the price context
+            # Kronos tokenizer expects a list of floats
+            inputs = self.tokenizer(
+                prices,
+                return_tensors        = "pt",
+                prediction_length     = KRONOS_FORECAST_BARS,
+                context_length        = len(prices),
+                return_attention_mask = True
             )
 
-            # forecast shape: (num_samples, prediction_length)
-            samples      = forecast[0].numpy()
-            last_price   = prices[-1]
-            final_prices = samples[:, -1]  # Last of 3 forecast bars
-            median_final = float(np.median(final_prices))
-            move_pct     = (median_final - last_price) / last_price
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    **inputs,
+                    max_new_tokens = KRONOS_FORECAST_BARS,
+                    num_return_sequences = KRONOS_SAMPLES,
+                    do_sample      = True,
+                    temperature    = KRONOS_TEMPERATURE,
+                    top_p          = KRONOS_TOP_P,
+                )
+
+            # Decode predictions back to price values
+            # Shape: (KRONOS_SAMPLES, KRONOS_FORECAST_BARS)
+            predicted_prices = self.tokenizer.decode_to_prices(
+                outputs,
+                num_samples       = KRONOS_SAMPLES,
+                prediction_length = KRONOS_FORECAST_BARS
+            )
+
+            # Take median of all samples at the last forecast bar
+            # (bar 3 = 15 minutes ahead)
+            final_prices  = predicted_prices[:, -1]
+            median_final  = float(np.median(final_prices))
+            move_pct      = (median_final - last_price) / last_price
 
             # ── Signal mapping ────────────────────────────────
-            if move_pct >= KRONOS_SIGNAL_THRESHOLD:
+            if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
                 signal = "STRONG_BULLISH"
-            elif move_pct <= -KRONOS_SIGNAL_THRESHOLD:
+            elif move_pct <= -KRONOS_SIGNAL_THRESHOLD:    # -0.20%
                 signal = "STRONG_BEARISH"
             else:
                 signal = "NEUTRAL"
@@ -149,26 +170,29 @@ class KronosEngine:
                 f"[KRONOS] Forecast: {move_pct:+.4%} | "
                 f"Signal: {signal} | "
                 f"Last: ₹{last_price:,.2f} | "
-                f"Median: ₹{median_final:,.2f}"
+                f"Predicted: ₹{median_final:,.2f}"
             )
-
             return {
                 "signal"     : signal,
                 "move_pct"   : move_pct,
-                "median"     : median_final,
+                "predicted"  : median_final,
                 "last_price" : last_price
             }
 
         except Exception as e:
             print(f"[KRONOS] ❌ Forecast error: {e}")
-            # ── CRITICAL: On failure → SKIP, never fake signal ─
+            # CRITICAL: On failure → SKIP, never fake signal
             self.available = False
-            return {
-                "signal"     : "SKIP",
-                "move_pct"   : 0.0,
-                "median"     : 0.0,
-                "last_price" : 0.0
-            }
+            return self._skip(last_price)
+
+    def _skip(self, last_price: float) -> dict:
+        """Return a SKIP result"""
+        return {
+            "signal"     : "SKIP",
+            "move_pct"   : 0.0,
+            "predicted"  : 0.0,
+            "last_price" : last_price
+        }
 
 
 # ============================================================
@@ -179,27 +203,23 @@ class UpstoxDataFeed:
     Fetches NIFTY data from Upstox API.
     Read-only — no order placement here.
     """
-
     def __init__(self, access_token: str):
-        self.access_token = access_token
-        self.headers      = {
+        self.access_token       = access_token
+        self.headers            = {
             "Authorization" : f"Bearer {access_token}",
             "Accept"        : "application/json"
         }
-        # Cache candles — only re-fetch every 60 seconds
-        self._candle_cache     = []
+        self._candle_cache      = []
         self._last_candle_fetch = None
 
     def get_nifty_candles(self) -> list:
         """
         Fetch NIFTY 5-min candles from Upstox.
         Returns list of close prices (oldest → newest).
-        Caches result — does NOT re-fetch within 60 seconds.
-        Uses completed candles only.
+        Caches result for 55 seconds to avoid excess API calls.
         """
         now = datetime.now(IST)
-
-        # Use cache if fresh (within 60 seconds)
+        # Return cache if fresh
         if (
             self._last_candle_fetch and
             (now - self._last_candle_fetch).seconds < 55
@@ -212,11 +232,7 @@ class UpstoxDataFeed:
             f"{NIFTY_SPOT_KEY}/5minute/{from_date}"
         )
         try:
-            resp = requests.get(
-                url,
-                headers = self.headers,
-                timeout = 10
-            )
+            resp = requests.get(url, headers=self.headers, timeout=10)
             if resp.status_code == 200:
                 candles = resp.json()["data"]["candles"]
                 # Format: [timestamp, open, high, low, close, vol]
@@ -224,14 +240,16 @@ class UpstoxDataFeed:
                 closes = [c[4] for c in reversed(candles)]
                 self._candle_cache      = closes
                 self._last_candle_fetch = now
-                print(
-                    f"[DATA] ✅ {len(closes)} candles | "
-                    f"Latest close: ₹{closes[-1]:,.2f}"
-                    if closes else "[DATA] ⚠️ Empty candle data"
-                )
+                if closes:
+                    print(
+                        f"[DATA] ✅ {len(closes)} candles | "
+                        f"Latest close: ₹{closes[-1]:,.2f}"
+                    )
+                else:
+                    print("[DATA] ⚠️ Empty candle data")
                 return closes
             else:
-                print(f"[DATA] ❌ Candles: {resp.status_code}")
+                print(f"[DATA] ❌ Candles: HTTP {resp.status_code}")
         except Exception as e:
             print(f"[DATA] ❌ Candle error: {e}")
 
@@ -243,10 +261,8 @@ class UpstoxDataFeed:
         params = {"instrument_key": NIFTY_SPOT_KEY}
         try:
             resp = requests.get(
-                url,
-                headers = self.headers,
-                params  = params,
-                timeout = 5
+                url, headers=self.headers,
+                params=params, timeout=5
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -266,10 +282,8 @@ class UpstoxDataFeed:
     ) -> float:
         """
         Get LTP for specific NIFTY option.
-        Upstox instrument key format:
-        NFO_OPT|NIFTY{YYMMDD}{STRIKE}{CE/PE}
+        Upstox format: NFO_OPT|NIFTY{YYMMDD}{STRIKE}{CE/PE}
         """
-        # Convert expiry "16-Dec-2026" → "261216"
         try:
             exp_dt   = datetime.strptime(expiry, "%d-%b-%Y")
             exp_code = exp_dt.strftime("%y%m%d")
@@ -279,13 +293,10 @@ class UpstoxDataFeed:
         inst_key = f"NFO_OPT|NIFTY{exp_code}{strike}{direction}"
         url      = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params   = {"instrument_key": inst_key}
-
         try:
             resp = requests.get(
-                url,
-                headers = self.headers,
-                params  = params,
-                timeout = 5
+                url, headers=self.headers,
+                params=params, timeout=5
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -299,8 +310,8 @@ class UpstoxDataFeed:
                 return ltp
             else:
                 print(
-                    f"[DATA] ❌ Option LTP failed: "
-                    f"{resp.status_code}"
+                    f"[DATA] ❌ Option LTP: "
+                    f"HTTP {resp.status_code}"
                 )
         except Exception as e:
             print(f"[DATA] ❌ Option LTP error: {e}")
@@ -309,19 +320,15 @@ class UpstoxDataFeed:
     def get_nearest_tuesday_expiry(self) -> str:
         """
         NIFTY weekly options expire every Tuesday.
-        Returns nearest upcoming Tuesday as "DD-Mon-YYYY"
-        If today is Tuesday → use today (expiry day)
+        Returns nearest upcoming Tuesday as "DD-Mon-YYYY".
+        If today IS Tuesday → use today.
         """
         today      = date.today()
         weekday    = today.weekday()   # Monday=0, Tuesday=1
         days_ahead = (1 - weekday) % 7
-
-        # If today is Tuesday, use today
-        if days_ahead == 0:
-            expiry = today
-        else:
-            expiry = today + timedelta(days=days_ahead)
-
+        expiry     = today if days_ahead == 0 else (
+            today + timedelta(days=days_ahead)
+        )
         expiry_str = expiry.strftime("%d-%b-%Y")
         print(f"[DATA] ✅ Nearest expiry: {expiry_str}")
         return expiry_str
@@ -336,12 +343,11 @@ class MainEngine:
     ✅ Runs signal check + price monitor every 60 seconds.
     Ties Kronos → Data → Risk → Paper/Live → Telegram → Log
     """
-
     def __init__(self, cli_live_flag: bool = False):
-        print("\n" + "="*55)
+        print("\n" + "=" * 55)
         print("  🤖 KRONOS-MINI NIFTY OPTIONS BUYING BOT")
         print(f"  Started: {format_ist()}")
-        print("="*55 + "\n")
+        print("=" * 55 + "\n")
 
         # ── Validate all GitHub Secrets first ─────────────────
         try:
@@ -351,9 +357,9 @@ class MainEngine:
             sys.exit(1)
 
         # ── Initialize components ─────────────────────────────
-        self.kronos     = KronosEngine()
-        self.data_feed  = UpstoxDataFeed(
-            access_token = UPSTOX_ACCESS_TOKEN
+        self.kronos       = KronosEngine()
+        self.data_feed    = UpstoxDataFeed(
+            access_token  = UPSTOX_ACCESS_TOKEN
         )
         self.paper_trader = PaperTrader()
         self.live_trader  = LiveTrader()
@@ -376,24 +382,23 @@ class MainEngine:
             self.data_feed.get_nearest_tuesday_expiry()
         )
 
-        # ── Market data ───────────────────────────────────────
-        self.nifty_open = 0.0
-        self.last_signal_direction = None  # Last signal direction
-        self.last_signal_time      = None  # Prevent duplicate entry
+        # ── State ─────────────────────────────────────────────
+        self.nifty_open            = 0.0
+        self.last_signal_direction = None
+        self.last_signal_time      = None
 
         # ── Startup alert ─────────────────────────────────────
         alert_bot_started(
             capital    = TOTAL_CAPITAL,
             paper_mode = PAPER_MODE
         )
-
         print(
             f"\n[MAIN] ✅ Bot ready | "
             f"Expiry: {self.expiry_str} | "
             f"Signal every: {SIGNAL_INTERVAL_SECONDS}s"
         )
 
-    def _get_direction(self, signal: str) -> str | None:
+    def _get_direction(self, signal: str):
         """Map Kronos signal to CE or PE"""
         if signal == "STRONG_BULLISH":
             return "CE"
@@ -402,54 +407,44 @@ class MainEngine:
         return None
 
     def _is_trading_time(self) -> bool:
-        """Check if current IST time allows trading"""
+        """Check if current IST time is within trading window"""
         now_time = datetime.now(IST).time()
         return TRADE_START_TIME <= now_time <= TRADE_END_TIME
 
     def _is_square_off_time(self) -> bool:
-        """Check if 3:15 PM IST"""
+        """Check if 3:15 PM IST or later"""
         now_time = datetime.now(IST).time()
         return now_time >= SQUARE_OFF_TIME
 
     def _wait_for_market(self):
-        """
-        Wait at startup until market opens (9:15 AM IST).
-        Prints countdown every minute.
-        """
+        """Wait until market opens at 9:15 AM IST"""
         while True:
             now      = datetime.now(IST)
             now_time = now.time()
-
             if now_time >= MARKET_OPEN:
                 print("[MAIN] ✅ Market open — bot active")
                 return
-
-            # Calculate wait time
             market_dt = datetime.combine(
-                now.date(),
-                MARKET_OPEN,
-                tzinfo=IST
-            )
+                now.date(), MARKET_OPEN
+            ).replace(tzinfo=IST)
             wait_secs = (market_dt - now).total_seconds()
-
             if wait_secs > 0:
                 print(
                     f"[MAIN] ⏳ Waiting for market open "
-                    f"({int(wait_secs/60)}m {int(wait_secs%60)}s)"
+                    f"({int(wait_secs/60)}m "
+                    f"{int(wait_secs%60)}s)"
                 )
-                # Sleep in 60-second chunks
                 time.sleep(min(60, wait_secs))
             else:
                 return
 
-    def _run_one_cycle(self):
+    def _run_one_cycle(self) -> bool:
         """
         ✅ MAIN 60-SECOND CYCLE:
-        1. Get candles
-        2. Run Kronos forecast
-        3. If valid signal + no open position → enter trade
-        4. If open position → check SL/T1/T2/trail
-        5. If 3:15 PM → square off
+        1. Check if 3:15 PM → square off
+        2. If open position → monitor SL/T1/T2/trail
+        3. If no position → run Kronos + enter trade
+        Returns True if session should end (3:15 PM hit)
         """
         now     = datetime.now(IST)
         now_str = now.strftime("%I:%M:%S %p IST")
@@ -458,38 +453,32 @@ class MainEngine:
         if self._is_square_off_time():
             pos = self.paper_trader.risk_manager.open_position
             if pos and pos.is_open:
-                print(f"[MAIN] ⏰ 3:15 PM Square-off")
+                print(f"[MAIN] ⏰ 3:15 PM — Auto square-off")
                 spot    = self.data_feed.get_nifty_spot()
                 premium = self.data_feed.get_option_ltp(
-                    pos.strike,
-                    pos.direction,
-                    self.expiry_str
+                    pos.strike, pos.direction, self.expiry_str
                 )
-                # Use spot as fallback if LTP unavailable
                 exit_px = premium if premium > 0 else pos.entry_price
                 self.paper_trader.on_price_update(
                     current_premium = exit_px,
                     spot_price      = spot
                 )
-            return True  # Signal to main loop to end session
+            return True  # End session
 
-        # ── PRICE MONITOR (open position check) ─────────────
+        # ── PRICE MONITOR (open position) ────────────────────
         pos = self.paper_trader.risk_manager.open_position
         if pos and pos.is_open:
             current_premium = self.data_feed.get_option_ltp(
-                pos.strike,
-                pos.direction,
-                self.expiry_str
+                pos.strike, pos.direction, self.expiry_str
             )
             spot = self.data_feed.get_nifty_spot()
-
             if current_premium > 0 and spot > 0:
                 self.paper_trader.on_price_update(
                     current_premium = current_premium,
                     spot_price      = spot
                 )
             else:
-                print("[MAIN] ⚠️ Could not fetch prices — holding")
+                print("[MAIN] ⚠️ Price fetch failed — holding")
             return False
 
         # ── SIGNAL CHECK (no open position) ──────────────────
@@ -504,13 +493,13 @@ class MainEngine:
             return False
 
         # Track market open price
-        if self.nifty_open == 0.0 and closes:
+        if self.nifty_open == 0.0:
             self.nifty_open = closes[0]
 
         # Run Kronos forecast
-        result    = self.kronos.forecast(closes)
-        signal    = result["signal"]
-        move_pct  = result["move_pct"]
+        result   = self.kronos.forecast(closes)
+        signal   = result["signal"]
+        move_pct = result["move_pct"]
 
         if signal in ("SKIP", "NEUTRAL"):
             print(
@@ -527,30 +516,28 @@ class MainEngine:
             return False
 
         # ATM strike — nearest 50
-        atm_strike = round(spot / NIFTY_STRIKE_STEP) * NIFTY_STRIKE_STEP
-        direction  = self._get_direction(signal)
-
+        atm_strike = (
+            round(spot / NIFTY_STRIKE_STEP) * NIFTY_STRIKE_STEP
+        )
+        direction = self._get_direction(signal)
         if not direction:
             return False
 
         # ── DUPLICATE SIGNAL CHECK ────────────────────────────
-        # Don't re-enter same direction within 5 mins
         if (
             self.last_signal_direction == direction and
             self.last_signal_time and
             (now - self.last_signal_time).seconds < 300
         ):
             print(
-                f"[MAIN] ⏳ Duplicate {direction} signal — "
-                f"waiting 5 min cooldown"
+                f"[MAIN] ⏳ Duplicate {direction} — "
+                f"5 min cooldown active"
             )
             return False
 
         # Get option LTP
         premium = self.data_feed.get_option_ltp(
-            atm_strike,
-            direction,
-            self.expiry_str
+            atm_strike, direction, self.expiry_str
         )
         if premium == 0.0:
             print("[MAIN] ❌ Option LTP unavailable — skip")
@@ -564,7 +551,7 @@ class MainEngine:
             f"Spot ₹{spot:,.2f}"
         )
 
-        # Record signal for duplicate check
+        # Record for duplicate check
         self.last_signal_direction = direction
         self.last_signal_time      = now
 
@@ -579,20 +566,28 @@ class MainEngine:
                 spot_price    = spot,
                 expiry_str    = self.expiry_str
             )
-
+        else:
+            self.live_trader.on_kronos_signal(
+                signal        = signal,
+                forecast_move = move_pct,
+                atm_strike    = atm_strike,
+                direction     = direction,
+                premium_ltp   = premium,
+                spot_price    = spot,
+                expiry_str    = self.expiry_str
+            )
         return False
 
     def run(self):
         """
         ✅ MAIN LOOP:
-        - Wait for market open
+        - Wait for market open (9:15 AM IST)
         - Run one cycle every 60 seconds
         - Send EOD summary at 3:20 PM IST
-        - Commit logs to GitHub and exit
+        - Exit cleanly
         """
+        from datetime import time as dtime
         print("[MAIN] 🚀 Main loop starting...")
-
-        # Wait for 9:15 AM IST if started early
         self._wait_for_market()
 
         eod_sent = False
@@ -602,14 +597,11 @@ class MainEngine:
             now_time = now.time()
 
             # ── EOD — After 3:20 PM ───────────────────────────
-            from datetime import time as dtime
             eod_time = dtime(15, 20)
-
             if now_time >= eod_time and not eod_sent:
                 print("[MAIN] 📊 Sending EOD Summary...")
                 nifty_close = self.data_feed.get_nifty_spot()
-                is_tuesday  = now.weekday() == 1  # Expiry day
-
+                is_tuesday  = now.weekday() == 1
                 self.paper_trader.send_eod_summary(
                     nifty_open  = self.nifty_open,
                     nifty_close = nifty_close,
@@ -625,11 +617,10 @@ class MainEngine:
                 if session_ended:
                     print(
                         "[MAIN] 3:15 PM reached — "
-                        "waiting for EOD..."
+                        "waiting for EOD summary..."
                     )
             except Exception as e:
                 print(f"[MAIN] ❌ Cycle error: {e}")
-                # Continue on error — don't crash
 
             # ✅ Wait exactly 60 seconds before next cycle
             print(
@@ -652,8 +643,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--live",
-        action = "store_true",
-        help   = "Enable live (all 4 safety gates required)"
+        action="store_true",
+        help="Enable live trading (all 4 safety gates required)"
     )
     args   = parser.parse_args()
     engine = MainEngine(cli_live_flag=args.live)
