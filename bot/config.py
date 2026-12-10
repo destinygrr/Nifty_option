@@ -1,9 +1,10 @@
 # ============================================================
-# config.py — GITHUB ACTIONS COMPATIBLE VERSION
+# bot/config.py — GITHUB ACTIONS COMPATIBLE VERSION
 # ALL sensitive config read from environment variables
 # (GitHub Secrets → env vars in workflow)
+# ✅ UPDATED: KRONOS_SIGNAL_THRESHOLD → 0.0020 (0.20%)
+# ✅ ADDED  : KRONOS_FORECAST_MAX_AGE = 180
 # ============================================================
-
 import os
 import pytz
 from datetime import time
@@ -26,7 +27,13 @@ KRONOS_FORECAST_BARS    = 3         # Forecast 3 bars ahead = 15 min
 KRONOS_SAMPLES          = 5         # Number of forecast sample paths
 KRONOS_TEMPERATURE      = 1.0
 KRONOS_TOP_P            = 0.9
-KRONOS_SIGNAL_THRESHOLD = 0.0010    # 0.10% min move to generate signal
+
+# ✅ UPDATED: 0.10% → 0.20% (48 NIFTY points at 24,000)
+# Filters noise better for Kronos-mini 4.1M / 15-min horizon
+KRONOS_SIGNAL_THRESHOLD = 0.0020    # 0.20% min move to generate signal
+
+# ✅ ADDED: Discard forecasts older than 3 minutes
+KRONOS_FORECAST_MAX_AGE = 180       # seconds (3 minutes)
 
 # ── Index Config ────────────────────────────────────────────
 INDEX_SYMBOL            = "NIFTY"
@@ -63,18 +70,14 @@ TRADE_START_TIME        = time(9,  45)  # NO trades before 9:45 AM IST
 TRADE_END_TIME          = time(14, 55)  # Last signal allowed at 2:55 PM
 SQUARE_OFF_TIME         = time(15, 15)  # Force close at 3:15 PM IST
 
-# ✅ UPDATED: Signal check every 60 seconds (NOT 30 minutes)
+# ✅ Signal check every 60 seconds (NOT 30 minutes)
 # This ensures we NEVER miss a trade opportunity
-SIGNAL_INTERVAL_SECONDS = 60           # Check every 60 seconds
-
-# ✅ REMOVED: SIGNAL_CHECK_TIMES list (was 30-min intervals — too slow)
-# Signal now fires every 60 seconds between
-# TRADE_START_TIME (9:45 AM) and TRADE_END_TIME (2:55 PM)
+SIGNAL_INTERVAL_SECONDS  = 60          # Check every 60 seconds
 
 # ── Post-Trade Cooldown ──────────────────────────────────────
 # After a trade closes, wait before allowing next signal
 # Prevents immediately re-entering on same candle
-POST_TRADE_COOLDOWN_SECS = 300          # 5 minutes cooldown after exit
+POST_TRADE_COOLDOWN_SECS = 300         # 5 minutes cooldown after exit
 
 # ── Upstox API — from GitHub Secrets ────────────────────────
 UPSTOX_API_KEY      = os.getenv("UPSTOX_API_KEY", "")
@@ -92,7 +95,6 @@ TELEGRAM_CHAT_ID    = os.getenv("TELEGRAM_CHAT_ID", "")
 BASE_DIR             = os.path.dirname(os.path.dirname(__file__))
 LOG_DIR              = os.path.join(BASE_DIR, "logs")
 STATE_DIR            = os.path.join(BASE_DIR, "state")
-
 TRADE_LOG_FILE       = os.path.join(LOG_DIR, "trade_log.csv")
 DAILY_SUMMARY_FILE   = os.path.join(LOG_DIR, "daily_summary.json")
 KRONOS_ACCURACY_FILE = os.path.join(LOG_DIR, "kronos_accuracy.csv")
@@ -112,7 +114,6 @@ STAMP_DUTY_PCT       = 0.003    # 0.003% on buy side
 SEBI_CHARGE_PCT      = 0.0001   # ₹10 per crore
 SLIPPAGE_PER_LEG     = 1.00     # ₹1 per unit per leg
 
-
 # ── Startup Config Validation ────────────────────────────────
 def validate_config():
     """
@@ -121,7 +122,6 @@ def validate_config():
     Raises ValueError with clear message if anything missing.
     """
     errors = []
-
     if not UPSTOX_API_KEY:
         errors.append("UPSTOX_API_KEY not set in GitHub Secrets")
     if not UPSTOX_ACCESS_TOKEN:
@@ -133,16 +133,16 @@ def validate_config():
         errors.append("TELEGRAM_BOT_TOKEN not set in GitHub Secrets")
     if not TELEGRAM_CHAT_ID:
         errors.append("TELEGRAM_CHAT_ID not set in GitHub Secrets")
-
     if errors:
         raise ValueError(
             "❌ MISSING GITHUB SECRETS:\n" +
             "\n".join(f"  → {e}" for e in errors)
         )
-
     print("✅ All GitHub Secrets validated successfully")
     print(f"   Mode    : {'📄 PAPER' if PAPER_MODE else '🔴 LIVE'}")
     print(f"   Capital : ₹{TOTAL_CAPITAL:,.2f}")
     print(f"   Signal  : Every {SIGNAL_INTERVAL_SECONDS}s")
+    print(f"   Threshold: {KRONOS_SIGNAL_THRESHOLD*100:.2f}% "
+          f"(≈{int(KRONOS_SIGNAL_THRESHOLD * 24000)} pts at 24000)")
     print(f"   Cooldown: {POST_TRADE_COOLDOWN_SECS}s after each trade")
     print(f"   GitHub  : {RUNNING_ON_GITHUB}")
