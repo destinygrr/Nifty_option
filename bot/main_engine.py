@@ -3,6 +3,8 @@
 # MASTER ORCHESTRATOR — GITHUB ACTIONS COMPATIBLE
 # ✅ FIXED: Removed chronos import — uses transformers instead
 # ✅ FIXED: All imports use bot. prefix
+# ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
+# ✅ FIXED: Kronos load via AutoConfig (custom model_type fix)
 # ✅ Signal check every 60 seconds
 # ============================================================
 import os
@@ -12,12 +14,11 @@ import argparse
 import requests
 import numpy as np
 from datetime import datetime, date, timedelta
+from urllib.parse import quote
 import pytz
-
 # ── Kronos-mini via HuggingFace transformers ─────────────────
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 # ── Bot package imports (bot. prefix required for GitHub Actions)
 from bot.config import (
     IST,
@@ -52,7 +53,6 @@ from bot.telegram_alerts import (
     get_ist_time,
     format_ist
 )
-
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
@@ -71,15 +71,30 @@ class KronosEngine:
         self.tokenizer  = None
         self.available  = False
         try:
-            # Load tokenizer
+            # ── Step 1: Load tokenizer ────────────────────────
             self.tokenizer = AutoTokenizer.from_pretrained(
                 KRONOS_MODEL_ID,
                 revision          = KRONOS_COMMIT_HASH,
                 trust_remote_code = True
             )
-            # Load model — CPU only (GitHub Actions has no GPU)
+            print("[KRONOS] ✅ Tokenizer loaded")
+
+            # ── Step 2: Load config first (custom model_type) ─
+            # AutoModelForCausalLM checks model_type BEFORE
+            # executing remote code. Loading AutoConfig first
+            # with trust_remote_code=True registers the custom
+            # architecture so from_pretrained succeeds.
+            config = AutoConfig.from_pretrained(
+                KRONOS_MODEL_ID,
+                revision          = KRONOS_COMMIT_HASH,
+                trust_remote_code = True
+            )
+            print(f"[KRONOS] ✅ Config loaded | type: {config.model_type}")
+
+            # ── Step 3: Load model weights ────────────────────
             self.model = AutoModelForCausalLM.from_pretrained(
                 KRONOS_MODEL_ID,
+                config            = config,
                 revision          = KRONOS_COMMIT_HASH,
                 trust_remote_code = True,
                 torch_dtype       = torch.float32
@@ -87,6 +102,7 @@ class KronosEngine:
             self.model.eval()
             self.available = True
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
+
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
             self.available = False
@@ -137,11 +153,11 @@ class KronosEngine:
             with torch.no_grad():
                 outputs = self.model.generate(
                     **inputs,
-                    max_new_tokens = KRONOS_FORECAST_BARS,
+                    max_new_tokens       = KRONOS_FORECAST_BARS,
                     num_return_sequences = KRONOS_SAMPLES,
-                    do_sample      = True,
-                    temperature    = KRONOS_TEMPERATURE,
-                    top_p          = KRONOS_TOP_P,
+                    do_sample            = True,
+                    temperature          = KRONOS_TEMPERATURE,
+                    top_p                = KRONOS_TOP_P,
                 )
 
             # Decode predictions back to price values
@@ -194,7 +210,6 @@ class KronosEngine:
             "last_price" : last_price
         }
 
-
 # ============================================================
 # UPSTOX DATA FEED
 # ============================================================
@@ -217,8 +232,13 @@ class UpstoxDataFeed:
         Fetch NIFTY 5-min candles from Upstox.
         Returns list of close prices (oldest → newest).
         Caches result for 55 seconds to avoid excess API calls.
+
+        ✅ FIX: NIFTY_SPOT_KEY contains pipe | and space
+        which must be URL-encoded or Upstox returns HTTP 400.
+        NSE_INDEX|Nifty 50 → NSE_INDEX%7CNifty%2050
         """
         now = datetime.now(IST)
+
         # Return cache if fresh
         if (
             self._last_candle_fetch and
@@ -226,11 +246,17 @@ class UpstoxDataFeed:
         ):
             return self._candle_cache
 
-        from_date = now.strftime("%Y-%m-%d")
-        url       = (
+        from_date   = now.strftime("%Y-%m-%d")
+
+        # ✅ URL-encode the instrument key — pipe | and space
+        # are illegal unencoded in a URL path segment.
+        encoded_key = quote(NIFTY_SPOT_KEY, safe="")
+
+        url = (
             f"{UPSTOX_BASE_URL}/historical-candle/"
-            f"{NIFTY_SPOT_KEY}/5minute/{from_date}"
+            f"{encoded_key}/5minute/{from_date}"
         )
+
         try:
             resp = requests.get(url, headers=self.headers, timeout=10)
             if resp.status_code == 200:
@@ -293,6 +319,7 @@ class UpstoxDataFeed:
         inst_key = f"NFO_OPT|NIFTY{exp_code}{strike}{direction}"
         url      = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params   = {"instrument_key": inst_key}
+
         try:
             resp = requests.get(
                 url, headers=self.headers,
@@ -332,7 +359,6 @@ class UpstoxDataFeed:
         expiry_str = expiry.strftime("%d-%b-%Y")
         print(f"[DATA] ✅ Nearest expiry: {expiry_str}")
         return expiry_str
-
 
 # ============================================================
 # MAIN ENGINE
@@ -591,7 +617,6 @@ class MainEngine:
         self._wait_for_market()
 
         eod_sent = False
-
         while True:
             now      = datetime.now(IST)
             now_time = now.time()
@@ -632,7 +657,6 @@ class MainEngine:
 
         print("[MAIN] 👋 Bot session complete")
         sys.exit(0)
-
 
 # ============================================================
 # ENTRY POINT
