@@ -1,20 +1,19 @@
 # ============================================================
-# paper_trader.py
+# bot/paper_trader.py
 # FULL PAPER TRADING ENGINE
-# Status: ✅ VERIFIED — No changes needed
+# ✅ FIXED: All imports updated to bot. prefix
 # Called every 60 seconds from main_engine.py
 # ============================================================
-
 from datetime import datetime
-from config import (
+from bot.config import (
     IST, TOTAL_CAPITAL, INDEX_LOT_SIZE,
     TRADE_START_TIME, SQUARE_OFF_TIME,
     MAX_TRADES_PER_DAY, POST_TRADE_COOLDOWN_SECS
 )
-from risk_manager import RiskManager, TradePosition
-from affordability_filter import AffordabilityFilter
-from trade_logger import TradeLogger
-from telegram_alerts import (
+from bot.risk_manager        import RiskManager, TradePosition
+from bot.affordability_filter import AffordabilityFilter
+from bot.trade_logger        import TradeLogger
+from bot.telegram_alerts     import (
     alert_trade_executed,
     alert_t1_hit,
     alert_t2_hit,
@@ -23,7 +22,6 @@ from telegram_alerts import (
     alert_insufficient_funds,
     alert_eod_summary
 )
-
 
 class PaperTrader:
     """
@@ -35,7 +33,6 @@ class PaperTrader:
     - Logs all trades to CSV
     - Sends EOD summary
     """
-
     def __init__(self):
         self.capital         = TOTAL_CAPITAL
         self.risk_manager    = RiskManager(TOTAL_CAPITAL)
@@ -77,11 +74,9 @@ class PaperTrader:
         rm = self.risk_manager
         if rm.last_trade_close_time is None:
             return False
-
         elapsed = (
             datetime.now(IST) - rm.last_trade_close_time
         ).total_seconds()
-
         in_cooldown = elapsed < POST_TRADE_COOLDOWN_SECS
         if in_cooldown:
             remaining = POST_TRADE_COOLDOWN_SECS - int(elapsed)
@@ -204,7 +199,6 @@ class PaperTrader:
             result = pos.force_exit(current_premium)
             self.risk_manager.close_trade(result, spot_price)
             pnl = result["pnl"]
-
             alert_square_off(
                 strike        = pos.strike,
                 direction     = pos.direction,
@@ -311,14 +305,12 @@ class PaperTrader:
         history = rm.trade_history
         winners = [t for t in history if t["net_pnl"] > 0]
         losers  = [t for t in history if t["net_pnl"] <= 0]
-
         gross_p = sum(
             t["net_pnl"] for t in history if t["net_pnl"] > 0
         )
         gross_l = abs(sum(
             t["net_pnl"] for t in history if t["net_pnl"] <= 0
         ))
-
         nifty_chg = nifty_close - nifty_open
         nifty_pct = (
             nifty_chg / nifty_open * 100
@@ -329,7 +321,6 @@ class PaperTrader:
             rm.opening_capital * 100
             if rm.opening_capital else 0
         )
-
         alert_eod_summary(
             date_str         = datetime.now(IST).strftime(
                 "%d-%b-%Y (%A)"
@@ -376,15 +367,14 @@ class PaperTrader:
             kill_triggered   = rm.kill_switch_on,
             paper_mode       = True
         )
-
         # Save to logger
         self.logger.save_daily_summary({
-            "total_trades"  : rm.trades_today,
-            "net_pnl"       : rm.daily_pnl,
+            "total_trades"   : rm.trades_today,
+            "net_pnl"        : rm.daily_pnl,
             "closing_capital": rm.capital,
-            "win_rate"      : (
+            "win_rate"       : (
                 len(winners) / rm.trades_today * 100
                 if rm.trades_today else 0
             ),
-            "kill_triggered": rm.kill_switch_on
+            "kill_triggered" : rm.kill_switch_on
         })
