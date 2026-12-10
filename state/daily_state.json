@@ -1,0 +1,11 @@
+{
+  "date": "",
+  "capital": 15000.00,
+  "opening_capital": 15000.00,
+  "daily_pnl": 0.00,
+  "trades_today": 0,
+  "kill_switch_on": false,
+  "open_position": null,
+  "trade_history": [],
+  "last_updated_ist": ""
+}
