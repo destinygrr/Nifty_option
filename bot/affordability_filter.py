@@ -1,19 +1,16 @@
 # ============================================================
-# affordability_filter.py
+# bot/affordability_filter.py
 # PRE-TRADE CAPITAL CHECK
-# Status: ✅ VERIFIED — No changes needed
+# ✅ FIXED: Import prefix changed to bot.config
 # Called every 60 seconds before each signal execution
 # ============================================================
-
-from config import INDEX_LOT_SIZE
-
+from bot.config import INDEX_LOT_SIZE
 
 class AffordabilityFilter:
     """
     Before every trade:
     Checks if premium × 65 <= available capital
     """
-
     def __init__(self, lot_size: int = INDEX_LOT_SIZE):
         self.lot_size = lot_size
 
