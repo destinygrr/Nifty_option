@@ -1,16 +1,15 @@
 # ============================================================
-# trade_logger.py
+# bot/trade_logger.py
 # CSV + JSON TRADE LOG & P&L TRACKER
-# Status: ✅ VERIFIED — No changes needed
+# ✅ FIXED: Import prefix changed to bot.config
 # Logs every trade and EOD summary to logs/ folder
 # Logs/ folder is committed back to GitHub repo
 # ============================================================
-
 import csv
 import json
 import os
 from datetime import datetime
-from config import (
+from bot.config import (
     TRADE_LOG_FILE,
     DAILY_SUMMARY_FILE,
     KRONOS_ACCURACY_FILE,
@@ -18,7 +17,6 @@ from config import (
     LOG_DIR,
     STATE_DIR
 )
-
 
 class TradeLogger:
     """
@@ -28,7 +26,6 @@ class TradeLogger:
     - kronos_accuracy.csv → Kronos forecast accuracy
     All files committed to GitHub repo after session
     """
-
     def __init__(self):
         # Ensure directories exist
         os.makedirs(LOG_DIR,   exist_ok=True)
@@ -127,7 +124,6 @@ class TradeLogger:
     def save_daily_summary(self, summary: dict):
         now      = datetime.now(IST)
         date_key = now.strftime("%Y-%m-%d")
-
         data = {}
         if os.path.exists(DAILY_SUMMARY_FILE):
             with open(DAILY_SUMMARY_FILE, "r") as f:
@@ -135,27 +131,23 @@ class TradeLogger:
                     data = json.load(f)
                 except Exception:
                     data = {}
-
         data[date_key] = summary
-
         with open(DAILY_SUMMARY_FILE, "w") as f:
             json.dump(data, f, indent=2)
         print(f"[LOG] ✅ Daily summary saved for {date_key}")
 
     def save_state(self, state: dict):
         """Save daily trading state to state/daily_state.json"""
-        from config import DAILY_STATE_FILE
+        from bot.config import DAILY_STATE_FILE      # ✅ FIXED
         with open(DAILY_STATE_FILE, "w") as f:
             json.dump(state, f, indent=2)
 
     def load_state(self) -> dict:
         """Load state if exists and is from today"""
-        from config import DAILY_STATE_FILE
+        from bot.config import DAILY_STATE_FILE      # ✅ FIXED
         from datetime import date
-
         if not os.path.exists(DAILY_STATE_FILE):
             return {}
-
         try:
             with open(DAILY_STATE_FILE, "r") as f:
                 state = json.load(f)
@@ -173,13 +165,11 @@ class TradeLogger:
         """
         if not os.path.exists(TRADE_LOG_FILE):
             return {}
-
         trades = []
         with open(TRADE_LOG_FILE, "r") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 trades.append(row)
-
         if not trades:
             return {}
 
