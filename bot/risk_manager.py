@@ -1,11 +1,10 @@
 # ============================================================
-# risk_manager.py
+# bot/risk_manager.py
 # SL / T1 / T2 / TRAILING SL / KILL SWITCH ENGINE
-# Status: ✅ VERIFIED — No changes needed
+# ✅ FIXED: Import prefix changed to bot.config / bot.telegram_alerts
 # Connects correctly to: paper_trader.py, main_engine.py
 # ============================================================
-
-from config import (
+from bot.config import (
     TARGET_1_PCT, TARGET_2_PCT,
     STOP_LOSS_PCT, PROFIT_LOCK_AMOUNT,
     MAX_LOSS_PER_TRADE, MAX_LOSS_PER_DAY,
@@ -15,12 +14,11 @@ from config import (
     EXCHANGE_CHARGE_PCT, GST_PCT,
     STAMP_DUTY_PCT, SLIPPAGE_PER_LEG
 )
-from telegram_alerts import (
+from bot.telegram_alerts import (
     alert_profit_locked,
     alert_trail_sl_updated,
     alert_kill_switch
 )
-
 
 class TradePosition:
     """
@@ -28,7 +26,6 @@ class TradePosition:
     Manages SL / T1 / T2 / trailing SL logic.
     Called every 60 seconds from main_engine.py
     """
-
     def __init__(
         self,
         strike        : int,
@@ -83,16 +80,13 @@ class TradePosition:
         """
         buy_val   = entry * self.qty
         sell_val  = exit  * self.qty
-
         brokerage = BROKERAGE_PER_TRADE
         stt       = sell_val * (STT_PCT / 100)
         exchange  = (buy_val + sell_val) * (EXCHANGE_CHARGE_PCT / 100)
         gst       = (brokerage + exchange) * GST_PCT
         stamp     = buy_val * (STAMP_DUTY_PCT / 100)
         slippage  = SLIPPAGE_PER_LEG * self.qty * 2
-
         total = brokerage + stt + exchange + gst + stamp + slippage
-
         return {
             "brokerage" : round(brokerage, 2),
             "stt"       : round(stt,       2),
@@ -142,14 +136,12 @@ class TradePosition:
             not self.profit_locked and
             pnl_now["net_pnl"] >= PROFIT_LOCK_AMOUNT
         ):
-            old_sl           = self.sl_price
-            self.sl_price    = self.entry_price
+            old_sl               = self.sl_price
+            self.sl_price        = self.entry_price
             self.profit_locked   = True
             self.trailing_active = True
-
             print(f"[RISK] 🔒 Profit locked! "
                   f"SL ₹{old_sl} → ₹{self.entry_price}")
-
             alert_profit_locked(
                 strike         = self.strike,
                 direction      = self.direction,
@@ -250,15 +242,14 @@ class RiskManager:
     Daily risk manager:
     Tracks P&L, enforces rules, fires kill switch.
     """
-
     def __init__(self, capital: float):
-        self.capital         = capital
-        self.opening_capital = capital
-        self.daily_pnl       = 0.0
-        self.trades_today    = 0
-        self.trade_history   = []
-        self.kill_switch_on  = False
-        self.open_position   = None
+        self.capital               = capital
+        self.opening_capital       = capital
+        self.daily_pnl             = 0.0
+        self.trades_today          = 0
+        self.trade_history         = []
+        self.kill_switch_on        = False
+        self.open_position         = None
         # ✅ Tracks last trade close time for cooldown
         self.last_trade_close_time = None
 
@@ -269,16 +260,12 @@ class RiskManager:
         """
         if self.kill_switch_on:
             return False, "DAILY LOSS LIMIT REACHED"
-
         if self.trades_today >= MAX_TRADES_PER_DAY:
             return False, f"MAX {MAX_TRADES_PER_DAY} TRADES REACHED"
-
         if self.capital <= CAPITAL_KILL_SWITCH:
             return False, f"CAPITAL ≤ ₹{CAPITAL_KILL_SWITCH:,.0f}"
-
         if self.open_position and self.open_position.is_open:
             return False, "POSITION ALREADY OPEN"
-
         return True, "OK"
 
     def can_afford(self, premium: float) -> tuple:
@@ -308,7 +295,7 @@ class RiskManager:
             return
 
         from datetime import datetime
-        from config import IST
+        from bot.config import IST          # ✅ FIXED: bot.config prefix
 
         pos     = self.open_position
         pnl     = exit_result["pnl"]
