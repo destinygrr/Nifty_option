@@ -1,34 +1,29 @@
 # ============================================================
-# live_trader.py
+# bot/live_trader.py
 # LIVE TRADING ENGINE — UPSTOX API
-# Status: ✅ VERIFIED — No changes needed
+# ✅ FIXED: Import prefix changed to bot.config
 # 4-GATE SAFETY — OFF BY DEFAULT (PAPER_MODE=True)
 # ============================================================
-
 import os
 import requests
 from datetime import datetime
-from config import (
+from bot.config import (
     IST, UPSTOX_BASE_URL,
     UPSTOX_API_KEY, UPSTOX_ACCESS_TOKEN,
     INDEX_LOT_SIZE, MAX_LOSS_PER_DAY,
     PAPER_MODE
 )
 
-
 class LiveTrader:
     """
     Live Upstox order placement.
     ALL 4 gates must pass before any real order is placed.
-
     GATE 1: PAPER_MODE = False in config.py (via env var)
     GATE 2: --live flag on command line
     GATE 3: Type "I CONFIRM LIVE TRADING" at prompt
     GATE 4: LIVE_TRADING=true in GitHub Secret env var
-
     If ANY gate fails → stays in paper mode.
     """
-
     def __init__(self):
         self.live_enabled  = False
         self.access_token  = UPSTOX_ACCESS_TOKEN
@@ -131,9 +126,9 @@ class LiveTrader:
         url     = f"{UPSTOX_BASE_URL}/order/place"
         payload = {
             "quantity"          : qty,
-            "product"           : "I",       # MIS (Intraday)
+            "product"           : "I",        # MIS (Intraday)
             "validity"          : "DAY",
-            "price"             : 0,          # Market order
+            "price"             : 0,           # Market order
             "tag"               : "KRONOS_BOT",
             "instrument_token"  : instrument_key,
             "order_type"        : "MARKET",
@@ -240,14 +235,52 @@ class LiveTrader:
         """Force close ALL open positions at 3:15 PM IST"""
         print("[LIVE] ⏰ Emergency square-off...")
         positions = self.get_positions()
-
         if not positions:
             print("[LIVE] No open positions found")
             return
-
         for pos in positions:
             if pos.get("quantity", 0) > 0:
                 inst = pos.get("instrument_token")
                 qty  = abs(pos.get("quantity", 0))
                 self.place_sell_order(inst, qty)
                 print(f"[LIVE] Squared off: {inst} | {qty}")
+
+    def on_kronos_signal(
+        self,
+        signal        : str,
+        forecast_move : float,
+        atm_strike    : int,
+        direction     : str,
+        premium_ltp   : float,
+        spot_price    : float,
+        expiry_str    : str
+    ):
+        """
+        Called from main_engine.py in live mode.
+        Builds instrument key and places BUY order.
+        Only executes if all 4 gates passed.
+        """
+        if not self.live_enabled:
+            print("[LIVE] ⚠️ Live not enabled — skipping order")
+            return
+
+        # Build Upstox instrument key
+        # Format: NFO_OPT|NIFTY{YYMMDD}{STRIKE}{CE/PE}
+        try:
+            from datetime import datetime
+            exp_dt   = datetime.strptime(expiry_str, "%d-%b-%Y")
+            exp_code = exp_dt.strftime("%y%m%d")
+        except Exception:
+            exp_code = expiry_str.replace("-", "")
+
+        inst_key = (
+            f"NFO_OPT|NIFTY{exp_code}"
+            f"{atm_strike}{direction}"
+        )
+        print(
+            f"[LIVE] 🔴 Placing BUY: {inst_key} | "
+            f"₹{premium_ltp:.2f} | "
+            f"Spot ₹{spot_price:,.2f}"
+        )
+        result = self.place_buy_order(inst_key, INDEX_LOT_SIZE)
+        print(f"[LIVE] Order result: {result}")
