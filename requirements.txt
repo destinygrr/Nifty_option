@@ -5,3 +5,12 @@ huggingface-hub>=0.33,<1
 safetensors>=0.5,<1
 einops>=0.8,<1
 tqdm>=4.66,<5
+torch
+transformers
+huggingface_hub
+pandas
+numpy
+requests
+pytz
+upstox-python-sdk
+schedule
