@@ -3,7 +3,19 @@
   "days": {
     "2026-12-11": {
       "date": "2026-12-11",
-      "diagnostics": {}
+      "diagnostics": {
+        "S2": "Opening alert skipped: runner/data started after 09:25 IST; no backdated entry."
+      },
+      "expiry": "2026-12-15",
+      "previous_date": "2026-12-10",
+      "previous_spot": 25719.45,
+      "previous_atm": 25700,
+      "opening_contracts": {
+        "CE": "NSE_FO|52796",
+        "PE": "NSE_FO|52797"
+      },
+      "market_seen": true,
+      "opening_done": true
     }
   },
   "trades": [],
@@ -16,6 +28,11 @@
     {
       "id": "error-2026121107-10",
       "text": "Nifty bot data/processing issue: Upstox HTTP 401; check token/data permissions. No invented signals. Retrying.",
+      "sent": true
+    },
+    {
+      "id": "online-2026-12-11",
+      "text": "Nifty research bot ONLINE | 2026-12-11\nExpiry 2026-12-15; previous-close ATM 25700.\nS1 Kronos + learning; S2 opening gap; S3 relative fair value.\nPaper alerts only. Daily report around 16:15 IST.",
       "sent": true
     }
   ],
