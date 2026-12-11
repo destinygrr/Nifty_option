@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "days": {
+    "2026-12-11": {
+      "date": "2026-12-11",
+      "diagnostics": {}
+    }
+  },
+  "trades": [],
+  "outbox": [
+    {
+      "id": "error-2026121107-1",
+      "text": "Nifty bot data/processing issue: Upstox HTTP 401; check token/data permissions. No invented signals. Retrying.",
+      "sent": true
+    },
+    {
+      "id": "error-2026121107-10",
+      "text": "Nifty bot data/processing issue: Upstox HTTP 401; check token/data permissions. No invented signals. Retrying.",
+      "sent": true
+    }
+  ],
+  "learner": {
+    "weights": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "trained_ids": [],
+    "brier": []
+  },
+  "journal": {
+    "version": 1,
+    "reviews": {},
+    "rules": {},
+    "events": []
+  }
+}
