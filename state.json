@@ -4,7 +4,8 @@
     "2026-12-11": {
       "date": "2026-12-11",
       "diagnostics": {
-        "S2": "Opening alert skipped: runner/data started after 09:25 IST; no backdated entry."
+        "S2": "Opening alert skipped: runner/data started after 09:25 IST; no backdated entry.",
+        "Kronos": "Native pretrained Kronos-mini forecast successful; no base-model fine-tuning."
       },
       "expiry": "2026-12-15",
       "previous_date": "2026-12-10",
@@ -15,7 +16,18 @@
         "PE": "NSE_FO|52797"
       },
       "market_seen": true,
-      "opening_done": true
+      "opening_done": true,
+      "forecast_slot": "20261211091",
+      "forecasts": [
+        {
+          "at": "2026-12-11T09:35:45.445850+05:30",
+          "return_15m": 0.0005013371423177038,
+          "reference_close": 25691.45,
+          "reference_bar": "2026-12-11T09:30:00+05:30",
+          "target_bar": "2026-12-11T09:45:00+05:30",
+          "predicted_close": 25704.330078125
+        }
+      ]
     }
   },
   "trades": [],
