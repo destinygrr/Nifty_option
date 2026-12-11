@@ -5,12 +5,14 @@
 # ✅ FIXED: All imports use bot. prefix
 # ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
 # ✅ FIXED: Intraday endpoint — no date in URL
-# ✅ FIXED: Kronos load via AutoConfig (custom model_type fix)
+# ✅ FIXED: Kronos load via snapshot_download + local_files_only
+# ✅ FIXED: Spot price KeyError — use first item from response
 # ✅ Signal check every 60 seconds
 # ============================================================
 import os
 import sys
 import time
+import json
 import argparse
 import requests
 import numpy as np
@@ -19,7 +21,8 @@ from urllib.parse import quote
 import pytz
 # ── Kronos-mini via HuggingFace transformers ─────────────────
 import torch
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from huggingface_hub import snapshot_download
 # ── Bot package imports (bot. prefix required for GitHub Actions)
 from bot.config import (
     IST,
@@ -54,6 +57,7 @@ from bot.telegram_alerts import (
     get_ist_time,
     format_ist
 )
+
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
@@ -79,28 +83,41 @@ class KronosEngine:
                 trust_remote_code = True
             )
             print("[KRONOS] ✅ Tokenizer loaded")
-            # ── Step 2: Load config first (custom model_type) ─
-            # AutoModelForCausalLM checks model_type BEFORE
-            # executing remote code. Loading AutoConfig first
-            # with trust_remote_code=True registers the custom
-            # architecture so from_pretrained succeeds.
-            config = AutoConfig.from_pretrained(
-                KRONOS_MODEL_ID,
-                revision          = KRONOS_COMMIT_HASH,
-                trust_remote_code = True
+
+            # ── Step 2: Download all model files to local cache
+            # AutoConfig fails on custom model_type before it
+            # can execute remote code. Downloading first and
+            # loading from local path bypasses the registry check.
+            print("[KRONOS] Downloading model files...")
+            local_dir = snapshot_download(
+                repo_id  = KRONOS_MODEL_ID,
+                revision = KRONOS_COMMIT_HASH
             )
-            print(f"[KRONOS] ✅ Config loaded | type: {config.model_type}")
-            # ── Step 3: Load model weights ────────────────────
+            print(f"[KRONOS] ✅ Files at: {local_dir}")
+
+            # ── Step 3: Peek at config.json for debug info ────
+            cfg_path = os.path.join(local_dir, "config.json")
+            if os.path.exists(cfg_path):
+                with open(cfg_path) as f:
+                    cfg_dict = json.load(f)
+                print(
+                    f"[KRONOS] Config model_type: "
+                    f"{cfg_dict.get('model_type', 'NOT FOUND')}"
+                )
+
+            # ── Step 4: Load model from local path ────────────
+            # local_files_only=True prevents any further
+            # registry lookups — uses downloaded files directly
             self.model = AutoModelForCausalLM.from_pretrained(
-                KRONOS_MODEL_ID,
-                config            = config,
-                revision          = KRONOS_COMMIT_HASH,
+                local_dir,
                 trust_remote_code = True,
-                torch_dtype       = torch.float32
+                torch_dtype       = torch.float32,
+                local_files_only  = True
             )
             self.model.eval()
             self.available = True
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
+
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
             self.available = False
@@ -124,6 +141,7 @@ class KronosEngine:
         if not self.available or self.model is None:
             print("[KRONOS] ❌ Model not available — SKIP")
             return self._skip(0.0)
+
         # ── Minimum bars check ────────────────────────────────
         if len(close_prices) < KRONOS_MIN_CONTEXT:
             print(
@@ -131,9 +149,11 @@ class KronosEngine:
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
             return self._skip(0.0)
+
         # ── Use last N completed bars ─────────────────────────
         prices     = close_prices[-KRONOS_CONTEXT_BARS:]
         last_price = prices[-1]
+
         try:
             # Tokenize the price context
             # Kronos tokenizer expects a list of floats
@@ -144,6 +164,7 @@ class KronosEngine:
                 context_length        = len(prices),
                 return_attention_mask = True
             )
+
             with torch.no_grad():
                 outputs = self.model.generate(
                     **inputs,
@@ -153,6 +174,7 @@ class KronosEngine:
                     temperature          = KRONOS_TEMPERATURE,
                     top_p                = KRONOS_TOP_P,
                 )
+
             # Decode predictions back to price values
             # Shape: (KRONOS_SAMPLES, KRONOS_FORECAST_BARS)
             predicted_prices = self.tokenizer.decode_to_prices(
@@ -160,11 +182,13 @@ class KronosEngine:
                 num_samples       = KRONOS_SAMPLES,
                 prediction_length = KRONOS_FORECAST_BARS
             )
+
             # Take median of all samples at the last forecast bar
             # (bar 3 = 15 minutes ahead)
             final_prices  = predicted_prices[:, -1]
             median_final  = float(np.median(final_prices))
             move_pct      = (median_final - last_price) / last_price
+
             # ── Signal mapping ────────────────────────────────
             if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
                 signal = "STRONG_BULLISH"
@@ -172,6 +196,7 @@ class KronosEngine:
                 signal = "STRONG_BEARISH"
             else:
                 signal = "NEUTRAL"
+
             print(
                 f"[KRONOS] Forecast: {move_pct:+.4%} | "
                 f"Signal: {signal} | "
@@ -184,6 +209,7 @@ class KronosEngine:
                 "predicted"  : median_final,
                 "last_price" : last_price
             }
+
         except Exception as e:
             print(f"[KRONOS] ❌ Forecast error: {e}")
             # CRITICAL: On failure → SKIP, never fake signal
@@ -277,7 +303,14 @@ class UpstoxDataFeed:
         return self._candle_cache  # Return last cache on error
 
     def get_nifty_spot(self) -> float:
-        """Current NIFTY spot LTP"""
+        """
+        Current NIFTY spot LTP.
+
+        ✅ FIX: Upstox response key uses colon separator
+        Request : NSE_INDEX|Nifty 50
+        Response: NSE_INDEX:Nifty 50
+        Solution: grab first item from data dict directly
+        """
         url    = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params = {"instrument_key": NIFTY_SPOT_KEY}
         try:
@@ -287,9 +320,9 @@ class UpstoxDataFeed:
             )
             if resp.status_code == 200:
                 data = resp.json()
-                ltp  = float(
-                    data["data"][NIFTY_SPOT_KEY]["last_price"]
-                )
+                # ✅ Use first value regardless of key format
+                first_item = next(iter(data["data"].values()))
+                ltp = float(first_item["last_price"])
                 return ltp
         except Exception as e:
             print(f"[DATA] ❌ Spot error: {e}")
@@ -322,9 +355,9 @@ class UpstoxDataFeed:
             )
             if resp.status_code == 200:
                 data = resp.json()
-                ltp  = float(
-                    data["data"][inst_key]["last_price"]
-                )
+                # ✅ Use first value regardless of key format
+                first_item = next(iter(data["data"].values()))
+                ltp = float(first_item["last_price"])
                 print(
                     f"[DATA] Option LTP: "
                     f"{strike} {direction} = ₹{ltp:.2f}"
