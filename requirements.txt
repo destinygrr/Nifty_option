@@ -1,16 +1,18 @@
+# ============================================================
+# Kronos Nifty Options Bot — Python dependencies
+# ============================================================
+
+# ── Core ─────────────────────────────────────────────────────
 requests>=2.32.3,<3
 numpy>=1.26,<3
 pandas>=2.2,<3
-huggingface-hub>=0.33,<1
+pytz>=2024.1
+
+# ── Kronos-mini model loading ────────────────────────────────
+torch>=2.2,<3
 safetensors>=0.5,<1
 einops>=0.8,<1
+
+# ── HuggingFace (snapshot_download only) ─────────────────────
+huggingface-hub>=0.33,<1
 tqdm>=4.66,<5
-torch
-transformers
-huggingface_hub
-pandas
-numpy
-requests
-pytz
-upstox-python-sdk
-schedule
