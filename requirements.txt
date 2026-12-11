@@ -2,6 +2,12 @@
 # Kronos Nifty Options Bot — Python dependencies
 # ============================================================
 
+# ── Force CPU-only PyTorch (GitHub Actions has no GPU) ───────
+# Without this, pip pulls ~2 GB of nvidia-cuda/cudnn/cublas/
+# triton packages that are entirely unused on a CPU runner.
+# CPU wheel is ~180 MB vs ~2.5 GB for the CUDA build.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
 # ── Core ─────────────────────────────────────────────────────
 requests>=2.32.3,<3
 numpy>=1.26,<3
