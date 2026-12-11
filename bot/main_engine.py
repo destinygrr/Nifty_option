@@ -5,8 +5,9 @@
 # ✅ FIXED: All imports use bot. prefix
 # ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
 # ✅ FIXED: Intraday endpoint — no date in URL
-# ✅ FIXED: Kronos load via snapshot_download + local_files_only
+# ✅ FIXED: Kronos load via snapshot_download FIRST + local_files_only
 # ✅ FIXED: Spot price KeyError — use first item from response
+# ✅ FIXED: Tokenizer now loaded AFTER snapshot_download (not before)
 # ✅ Signal check every 60 seconds
 # ============================================================
 import os
@@ -57,7 +58,6 @@ from bot.telegram_alerts import (
     get_ist_time,
     format_ist
 )
-
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
@@ -76,26 +76,22 @@ class KronosEngine:
         self.tokenizer  = None
         self.available  = False
         try:
-            # ── Step 1: Load tokenizer ────────────────────────
-            self.tokenizer = AutoTokenizer.from_pretrained(
-                KRONOS_MODEL_ID,
-                revision          = KRONOS_COMMIT_HASH,
-                trust_remote_code = True
-            )
-            print("[KRONOS] ✅ Tokenizer loaded")
-
-            # ── Step 2: Download all model files to local cache
-            # AutoConfig fails on custom model_type before it
-            # can execute remote code. Downloading first and
-            # loading from local path bypasses the registry check.
-            print("[KRONOS] Downloading model files...")
+            # ── Step 1: Download ALL files first ──────────────
+            # CRITICAL: snapshot_download MUST come before any
+            # AutoTokenizer or AutoModel call.
+            # Calling AutoTokenizer.from_pretrained(KRONOS_MODEL_ID)
+            # remotely hits the transformers registry FIRST and
+            # crashes with "Unrecognized model_type" before it
+            # can execute the custom remote code.
+            # Downloading first and loading from local path
+            # completely bypasses the registry check.
+            print("[KRONOS] Downloading model snapshot...")
             local_dir = snapshot_download(
                 repo_id  = KRONOS_MODEL_ID,
                 revision = KRONOS_COMMIT_HASH
             )
             print(f"[KRONOS] ✅ Files at: {local_dir}")
-
-            # ── Step 3: Peek at config.json for debug info ────
+            # ── Step 2: Peek at config.json for debug info ────
             cfg_path = os.path.join(local_dir, "config.json")
             if os.path.exists(cfg_path):
                 with open(cfg_path) as f:
@@ -104,8 +100,16 @@ class KronosEngine:
                     f"[KRONOS] Config model_type: "
                     f"{cfg_dict.get('model_type', 'NOT FOUND')}"
                 )
-
-            # ── Step 4: Load model from local path ────────────
+            # ── Step 3: Load tokenizer FROM LOCAL DIR only ────
+            # local_files_only=True prevents any remote
+            # registry lookup — uses downloaded files directly
+            self.tokenizer = AutoTokenizer.from_pretrained(
+                local_dir,
+                trust_remote_code = True,
+                local_files_only  = True
+            )
+            print("[KRONOS] ✅ Tokenizer loaded")
+            # ── Step 4: Load model FROM LOCAL DIR only ────────
             # local_files_only=True prevents any further
             # registry lookups — uses downloaded files directly
             self.model = AutoModelForCausalLM.from_pretrained(
@@ -117,7 +121,6 @@ class KronosEngine:
             self.model.eval()
             self.available = True
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
-
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
             self.available = False
@@ -141,7 +144,6 @@ class KronosEngine:
         if not self.available or self.model is None:
             print("[KRONOS] ❌ Model not available — SKIP")
             return self._skip(0.0)
-
         # ── Minimum bars check ────────────────────────────────
         if len(close_prices) < KRONOS_MIN_CONTEXT:
             print(
@@ -149,11 +151,9 @@ class KronosEngine:
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
             return self._skip(0.0)
-
         # ── Use last N completed bars ─────────────────────────
         prices     = close_prices[-KRONOS_CONTEXT_BARS:]
         last_price = prices[-1]
-
         try:
             # Tokenize the price context
             # Kronos tokenizer expects a list of floats
@@ -164,7 +164,6 @@ class KronosEngine:
                 context_length        = len(prices),
                 return_attention_mask = True
             )
-
             with torch.no_grad():
                 outputs = self.model.generate(
                     **inputs,
@@ -174,7 +173,6 @@ class KronosEngine:
                     temperature          = KRONOS_TEMPERATURE,
                     top_p                = KRONOS_TOP_P,
                 )
-
             # Decode predictions back to price values
             # Shape: (KRONOS_SAMPLES, KRONOS_FORECAST_BARS)
             predicted_prices = self.tokenizer.decode_to_prices(
@@ -182,13 +180,11 @@ class KronosEngine:
                 num_samples       = KRONOS_SAMPLES,
                 prediction_length = KRONOS_FORECAST_BARS
             )
-
             # Take median of all samples at the last forecast bar
             # (bar 3 = 15 minutes ahead)
             final_prices  = predicted_prices[:, -1]
             median_final  = float(np.median(final_prices))
             move_pct      = (median_final - last_price) / last_price
-
             # ── Signal mapping ────────────────────────────────
             if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
                 signal = "STRONG_BULLISH"
@@ -196,7 +192,6 @@ class KronosEngine:
                 signal = "STRONG_BEARISH"
             else:
                 signal = "NEUTRAL"
-
             print(
                 f"[KRONOS] Forecast: {move_pct:+.4%} | "
                 f"Signal: {signal} | "
@@ -209,7 +204,6 @@ class KronosEngine:
                 "predicted"  : median_final,
                 "last_price" : last_price
             }
-
         except Exception as e:
             print(f"[KRONOS] ❌ Forecast error: {e}")
             # CRITICAL: On failure → SKIP, never fake signal
@@ -224,7 +218,6 @@ class KronosEngine:
             "predicted"  : 0.0,
             "last_price" : last_price
         }
-
 # ============================================================
 # UPSTOX DATA FEED
 # ============================================================
@@ -247,25 +240,21 @@ class UpstoxDataFeed:
         Fetch NIFTY 5-min candles from Upstox.
         Returns list of close prices (oldest → newest).
         Caches result for 55 seconds to avoid excess API calls.
-
         ✅ FIX 1: URL-encode instrument key
                   NSE_INDEX|Nifty 50 → NSE_INDEX%7CNifty%2050
         ✅ FIX 2: Use intraday endpoint — NO date in URL
                   /historical-candle/intraday/{key}/5minute
         """
         now = datetime.now(IST)
-
         # Return cache if fresh
         if (
             self._last_candle_fetch and
             (now - self._last_candle_fetch).seconds < 55
         ):
             return self._candle_cache
-
         # ✅ FIX 1: URL-encode the instrument key
         # Pipe | and space are illegal unencoded in a URL path
         encoded_key = quote(NIFTY_SPOT_KEY, safe="")
-
         # ✅ FIX 2: Intraday endpoint — no date appended
         # Wrong: /historical-candle/{key}/5minute/2026-12-11
         # Right: /historical-candle/intraday/{key}/5minute
@@ -273,7 +262,6 @@ class UpstoxDataFeed:
             f"{UPSTOX_BASE_URL}/historical-candle/"
             f"intraday/{encoded_key}/5minute"
         )
-
         try:
             resp = requests.get(url, headers=self.headers, timeout=10)
             if resp.status_code == 200:
@@ -299,13 +287,11 @@ class UpstoxDataFeed:
                     pass
         except Exception as e:
             print(f"[DATA] ❌ Candle error: {e}")
-
         return self._candle_cache  # Return last cache on error
 
     def get_nifty_spot(self) -> float:
         """
         Current NIFTY spot LTP.
-
         ✅ FIX: Upstox response key uses colon separator
         Request : NSE_INDEX|Nifty 50
         Response: NSE_INDEX:Nifty 50
@@ -343,11 +329,9 @@ class UpstoxDataFeed:
             exp_code = exp_dt.strftime("%y%m%d")
         except Exception:
             exp_code = expiry.replace("-", "")
-
         inst_key = f"NFO_OPT|NIFTY{exp_code}{strike}{direction}"
         url      = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params   = {"instrument_key": inst_key}
-
         try:
             resp = requests.get(
                 url, headers=self.headers,
@@ -387,7 +371,6 @@ class UpstoxDataFeed:
         expiry_str = expiry.strftime("%d-%b-%Y")
         print(f"[DATA] ✅ Nearest expiry: {expiry_str}")
         return expiry_str
-
 # ============================================================
 # MAIN ENGINE
 # ============================================================
@@ -402,14 +385,12 @@ class MainEngine:
         print("  🤖 KRONOS-MINI NIFTY OPTIONS BUYING BOT")
         print(f"  Started: {format_ist()}")
         print("=" * 55 + "\n")
-
         # ── Validate all GitHub Secrets first ─────────────────
         try:
             validate_config()
         except ValueError as e:
             print(f"\n❌ CONFIG ERROR:\n{e}")
             sys.exit(1)
-
         # ── Initialize components ─────────────────────────────
         self.kronos       = KronosEngine()
         self.data_feed    = UpstoxDataFeed(
@@ -417,7 +398,6 @@ class MainEngine:
         )
         self.paper_trader = PaperTrader()
         self.live_trader  = LiveTrader()
-
         # ── Live gate check ───────────────────────────────────
         if not PAPER_MODE and cli_live_flag:
             is_live = self.live_trader.check_all_gates(
@@ -430,17 +410,14 @@ class MainEngine:
                 )
         else:
             print("[MAIN] 📄 Running in PAPER MODE (default)")
-
         # ── Expiry ────────────────────────────────────────────
         self.expiry_str = (
             self.data_feed.get_nearest_tuesday_expiry()
         )
-
         # ── State ─────────────────────────────────────────────
         self.nifty_open            = 0.0
         self.last_signal_direction = None
         self.last_signal_time      = None
-
         # ── Startup alert ─────────────────────────────────────
         alert_bot_started(
             capital    = TOTAL_CAPITAL,
@@ -502,7 +479,6 @@ class MainEngine:
         """
         now     = datetime.now(IST)
         now_str = now.strftime("%I:%M:%S %p IST")
-
         # ── SQUARE-OFF CHECK (3:15 PM) ───────────────────────
         if self._is_square_off_time():
             pos = self.paper_trader.risk_manager.open_position
@@ -518,7 +494,6 @@ class MainEngine:
                     spot_price      = spot
                 )
             return True  # End session
-
         # ── PRICE MONITOR (open position) ────────────────────
         pos = self.paper_trader.risk_manager.open_position
         if pos and pos.is_open:
@@ -534,27 +509,22 @@ class MainEngine:
             else:
                 print("[MAIN] ⚠️ Price fetch failed — holding")
             return False
-
         # ── SIGNAL CHECK (no open position) ──────────────────
         if not self._is_trading_time():
             print(f"[MAIN] ⏰ {now_str} — Outside signal hours")
             return False
-
         # Fetch candles
         closes = self.data_feed.get_nifty_candles()
         if not closes:
             print("[MAIN] ❌ No candle data — skipping cycle")
             return False
-
         # Track market open price
         if self.nifty_open == 0.0:
             self.nifty_open = closes[0]
-
         # Run Kronos forecast
         result   = self.kronos.forecast(closes)
         signal   = result["signal"]
         move_pct = result["move_pct"]
-
         if signal in ("SKIP", "NEUTRAL"):
             print(
                 f"[MAIN] ⏰ {now_str} | "
@@ -562,13 +532,11 @@ class MainEngine:
                 f"Move: {move_pct:+.4%} | No trade"
             )
             return False
-
         # Get spot price
         spot = self.data_feed.get_nifty_spot()
         if spot == 0.0:
             print("[MAIN] ❌ Spot fetch failed — skip")
             return False
-
         # ATM strike — nearest 50
         atm_strike = (
             round(spot / NIFTY_STRIKE_STEP) * NIFTY_STRIKE_STEP
@@ -576,7 +544,6 @@ class MainEngine:
         direction = self._get_direction(signal)
         if not direction:
             return False
-
         # ── DUPLICATE SIGNAL CHECK ────────────────────────────
         if (
             self.last_signal_direction == direction and
@@ -588,7 +555,6 @@ class MainEngine:
                 f"5 min cooldown active"
             )
             return False
-
         # Get option LTP
         premium = self.data_feed.get_option_ltp(
             atm_strike, direction, self.expiry_str
@@ -596,7 +562,6 @@ class MainEngine:
         if premium == 0.0:
             print("[MAIN] ❌ Option LTP unavailable — skip")
             return False
-
         print(
             f"\n[MAIN] 📡 {now_str} | "
             f"{signal} | "
@@ -604,11 +569,9 @@ class MainEngine:
             f"₹{premium:.2f} | "
             f"Spot ₹{spot:,.2f}"
         )
-
         # Record for duplicate check
         self.last_signal_direction = direction
         self.last_signal_time      = now
-
         # Execute trade
         if PAPER_MODE:
             self.paper_trader.on_kronos_signal(
@@ -643,12 +606,10 @@ class MainEngine:
         from datetime import time as dtime
         print("[MAIN] 🚀 Main loop starting...")
         self._wait_for_market()
-
         eod_sent = False
         while True:
             now      = datetime.now(IST)
             now_time = now.time()
-
             # ── EOD — After 3:20 PM ───────────────────────────
             eod_time = dtime(15, 20)
             if now_time >= eod_time and not eod_sent:
@@ -663,7 +624,6 @@ class MainEngine:
                 eod_sent = True
                 print("[MAIN] ✅ EOD done. Shutting down.")
                 break
-
             # ── MAIN 60-SECOND CYCLE ──────────────────────────
             try:
                 session_ended = self._run_one_cycle()
@@ -674,7 +634,6 @@ class MainEngine:
                     )
             except Exception as e:
                 print(f"[MAIN] ❌ Cycle error: {e}")
-
             # ✅ Wait exactly 60 seconds before next cycle
             print(
                 f"[MAIN] ⏳ Next cycle in "
@@ -682,10 +641,8 @@ class MainEngine:
                 f"{format_ist()}"
             )
             time.sleep(SIGNAL_INTERVAL_SECONDS)
-
         print("[MAIN] 👋 Bot session complete")
         sys.exit(0)
-
 # ============================================================
 # ENTRY POINT
 # ============================================================
