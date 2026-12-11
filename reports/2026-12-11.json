@@ -1,0 +1,120 @@
+{
+  "day": {
+    "date": "2026-12-11",
+    "diagnostics": {
+      "S2": "Opening alert skipped: runner/data started after 09:25 IST; no backdated entry.",
+      "Kronos": "Native pretrained Kronos-mini forecast successful; no base-model fine-tuning."
+    },
+    "expiry": "2026-12-15",
+    "previous_date": "2026-12-10",
+    "previous_spot": 25719.45,
+    "previous_atm": 25700,
+    "opening_contracts": {
+      "CE": "NSE_FO|52796",
+      "PE": "NSE_FO|52797"
+    },
+    "market_seen": true,
+    "opening_done": true,
+    "forecast_slot": "20261211140",
+    "forecasts": [
+      {
+        "at": "2026-12-11T09:35:45.445850+05:30",
+        "return_15m": 0.0005013371423177038,
+        "reference_close": 25691.45,
+        "reference_bar": "2026-12-11T09:30:00+05:30",
+        "target_bar": "2026-12-11T09:45:00+05:30",
+        "predicted_close": 25704.330078125
+      },
+      {
+        "at": "2026-12-11T10:00:31.956003+05:30",
+        "return_15m": 0.00028158718217197176,
+        "reference_close": 25737.2,
+        "reference_bar": "2026-12-11T09:55:00+05:30",
+        "target_bar": "2026-12-11T10:10:00+05:30",
+        "predicted_close": 25744.447265625
+      },
+      {
+        "at": "2026-12-11T10:30:50.822939+05:30",
+        "return_15m": 0.00011792625090079056,
+        "reference_close": 25671.5,
+        "reference_bar": "2026-12-11T10:25:00+05:30",
+        "target_bar": "2026-12-11T10:40:00+05:30",
+        "predicted_close": 25674.52734375
+      },
+      {
+        "at": "2026-12-11T11:00:38.543613+05:30",
+        "return_15m": -0.00027009786073239894,
+        "reference_close": 25679.35,
+        "reference_bar": "2026-12-11T10:55:00+05:30",
+        "target_bar": "2026-12-11T11:10:00+05:30",
+        "predicted_close": 25672.4140625
+      },
+      {
+        "at": "2026-12-11T11:30:56.751831+05:30",
+        "return_15m": -0.00010364413383334714,
+        "reference_close": 25666.25,
+        "reference_bar": "2026-12-11T11:25:00+05:30",
+        "target_bar": "2026-12-11T11:40:00+05:30",
+        "predicted_close": 25663.58984375
+      },
+      {
+        "at": "2026-12-11T12:00:44.627451+05:30",
+        "return_15m": 8.46912312797432e-05,
+        "reference_close": 25690.75,
+        "reference_bar": "2026-12-11T11:55:00+05:30",
+        "target_bar": "2026-12-11T12:10:00+05:30",
+        "predicted_close": 25692.92578125
+      },
+      {
+        "at": "2026-12-11T12:30:32.495777+05:30",
+        "return_15m": -0.0004888202618309467,
+        "reference_close": 25772.35,
+        "reference_bar": "2026-12-11T12:25:00+05:30",
+        "target_bar": "2026-12-11T12:40:00+05:30",
+        "predicted_close": 25759.751953125
+      },
+      {
+        "at": "2026-12-11T13:00:51.961657+05:30",
+        "return_15m": 0.0007766742214834199,
+        "reference_close": 25866.5,
+        "reference_bar": "2026-12-11T12:55:00+05:30",
+        "target_bar": "2026-12-11T13:10:00+05:30",
+        "predicted_close": 25886.58984375
+      },
+      {
+        "at": "2026-12-11T13:30:40.858728+05:30",
+        "return_15m": 4.183077044928041e-05,
+        "reference_close": 25885.55,
+        "reference_bar": "2026-12-11T13:25:00+05:30",
+        "target_bar": "2026-12-11T13:40:00+05:30",
+        "predicted_close": 25886.6328125
+      },
+      {
+        "at": "2026-12-11T14:00:59.538064+05:30",
+        "return_15m": -0.0005030673669516039,
+        "reference_close": 25896.6,
+        "reference_bar": "2026-12-11T13:55:00+05:30",
+        "target_bar": "2026-12-11T14:10:00+05:30",
+        "predicted_close": 25883.572265625
+      }
+    ],
+    "new_training_cases": 0
+  },
+  "trades": [],
+  "learner": {
+    "weights": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "trained_ids": [],
+    "brier": []
+  }
+}

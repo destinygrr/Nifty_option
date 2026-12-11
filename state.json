@@ -99,7 +99,21 @@
           "target_bar": "2026-12-11T14:10:00+05:30",
           "predicted_close": 25883.572265625
         }
-      ]
+      ],
+      "new_training_cases": 0,
+      "reported": true
+    },
+    "2026-12-12": {
+      "date": "2026-12-12",
+      "diagnostics": {},
+      "expiry": "2026-12-15",
+      "previous_date": "2026-12-11",
+      "previous_spot": 25921.8,
+      "previous_atm": 25900,
+      "opening_contracts": {
+        "CE": "NSE_FO|52814",
+        "PE": "NSE_FO|52815"
+      }
     }
   },
   "trades": [],
@@ -117,6 +131,16 @@
     {
       "id": "online-2026-12-11",
       "text": "Nifty research bot ONLINE | 2026-12-11\nExpiry 2026-12-15; previous-close ATM 25700.\nS1 Kronos + learning; S2 opening gap; S3 relative fair value.\nPaper alerts only. Daily report around 16:15 IST.",
+      "sent": true
+    },
+    {
+      "id": "report-2026-12-11-0",
+      "text": "MY DAILY LEARNING REVIEW | 2026-12-11\nRecorded market session: 1\n\nWHAT I DID WELL\n- I have no verified target/value hit to call a success today.\n\nWHAT WENT WRONG\n- No verified stop hit today. This alone does not prove the decisions were good.\n\nWHAT THE RECORD IS TEACHING ME\n- No resolved S1 examples yet. I will record the next session rather than invent a lesson.\n- I updated my small scoring model from 0 newly resolved alert(s). Kronos was not changed.\n\nWHAT I WILL TRY TOMORROW\n- Keep the entry rules while I collect more evidence. No extra filter is justified yet.\n- I will keep reviewing the opening and value-watch results. Their original rules stay fixed.\n\nMY 15\u201330 SESSION RECORD\n- 0 trial(s) recorded. Every keep/pause decision and daily plan is saved.\n- Next checkpoint: session 15. Calendar days without observed market data do not count.\nThese are observed patterns, not proven reasons. No forced new rule after a single win or loss.\n\nDETAILED RESULTS\nNIFTY PAPER REPORT | 2026-12-11 | 16:15 IST\nValues/returns are research estimates, not executed trades.\n\nS1: 0 alerts\n\nS2: 0 alerts\n\nS3: 0 alerts\n\nSilently followed skipped S1 setups: 0; targets missed 0; stops avoided 0.\n\nCounter trades (opposite option, shadow): 0\n\nLearning: 0 resolved S1 samples. Warm-up; no learned filtering yet.\nS2 rules and S3 model are never rewritten by the learner. Losses can recur.\nS2: Opening alert skipped: runner/data started after 09:25 IST; no backdated entry.\nKronos: Native pretrained Kronos-mini forecast successful; no base-model fine-tuning.\n",
+      "sent": true
+    },
+    {
+      "id": "online-2026-12-12",
+      "text": "Nifty research bot ONLINE | 2026-12-12\nExpiry 2026-12-15; previous-close ATM 25900.\nS1 Kronos + learning; S2 opening gap; S3 relative fair value.\nPaper alerts only. Daily report around 16:15 IST.",
       "sent": true
     }
   ],
@@ -138,7 +162,43 @@
   },
   "journal": {
     "version": 1,
-    "reviews": {},
+    "reviews": {
+      "2026-12-11": {
+        "date": "2026-12-11",
+        "session_number": 1,
+        "market_session": true,
+        "today_summary": {
+          "S1": {
+            "alerts": 0,
+            "target": 0,
+            "stop": 0,
+            "unresolved": 0
+          },
+          "S2": {
+            "alerts": 0,
+            "target": 0,
+            "stop": 0,
+            "unresolved": 0
+          },
+          "S3": {
+            "alerts": 0,
+            "target": 0,
+            "stop": 0,
+            "unresolved": 0
+          }
+        },
+        "patterns": [],
+        "actions": [],
+        "tomorrow_policy": null,
+        "evaluated_rule": null,
+        "tomorrow_policies": [],
+        "evaluated_rules": [],
+        "active_rules": [],
+        "active_forward": null,
+        "new_training_cases": 0,
+        "milestone": false
+      }
+    },
     "rules": {},
     "events": []
   }
