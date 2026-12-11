@@ -4,6 +4,7 @@
 # ✅ FIXED: Removed chronos import — uses transformers instead
 # ✅ FIXED: All imports use bot. prefix
 # ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
+# ✅ FIXED: Intraday endpoint — no date in URL
 # ✅ FIXED: Kronos load via AutoConfig (custom model_type fix)
 # ✅ Signal check every 60 seconds
 # ============================================================
@@ -78,7 +79,6 @@ class KronosEngine:
                 trust_remote_code = True
             )
             print("[KRONOS] ✅ Tokenizer loaded")
-
             # ── Step 2: Load config first (custom model_type) ─
             # AutoModelForCausalLM checks model_type BEFORE
             # executing remote code. Loading AutoConfig first
@@ -90,7 +90,6 @@ class KronosEngine:
                 trust_remote_code = True
             )
             print(f"[KRONOS] ✅ Config loaded | type: {config.model_type}")
-
             # ── Step 3: Load model weights ────────────────────
             self.model = AutoModelForCausalLM.from_pretrained(
                 KRONOS_MODEL_ID,
@@ -102,7 +101,6 @@ class KronosEngine:
             self.model.eval()
             self.available = True
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
-
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
             self.available = False
@@ -126,7 +124,6 @@ class KronosEngine:
         if not self.available or self.model is None:
             print("[KRONOS] ❌ Model not available — SKIP")
             return self._skip(0.0)
-
         # ── Minimum bars check ────────────────────────────────
         if len(close_prices) < KRONOS_MIN_CONTEXT:
             print(
@@ -134,11 +131,9 @@ class KronosEngine:
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
             return self._skip(0.0)
-
         # ── Use last N completed bars ─────────────────────────
         prices     = close_prices[-KRONOS_CONTEXT_BARS:]
         last_price = prices[-1]
-
         try:
             # Tokenize the price context
             # Kronos tokenizer expects a list of floats
@@ -149,7 +144,6 @@ class KronosEngine:
                 context_length        = len(prices),
                 return_attention_mask = True
             )
-
             with torch.no_grad():
                 outputs = self.model.generate(
                     **inputs,
@@ -159,7 +153,6 @@ class KronosEngine:
                     temperature          = KRONOS_TEMPERATURE,
                     top_p                = KRONOS_TOP_P,
                 )
-
             # Decode predictions back to price values
             # Shape: (KRONOS_SAMPLES, KRONOS_FORECAST_BARS)
             predicted_prices = self.tokenizer.decode_to_prices(
@@ -167,13 +160,11 @@ class KronosEngine:
                 num_samples       = KRONOS_SAMPLES,
                 prediction_length = KRONOS_FORECAST_BARS
             )
-
             # Take median of all samples at the last forecast bar
             # (bar 3 = 15 minutes ahead)
             final_prices  = predicted_prices[:, -1]
             median_final  = float(np.median(final_prices))
             move_pct      = (median_final - last_price) / last_price
-
             # ── Signal mapping ────────────────────────────────
             if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
                 signal = "STRONG_BULLISH"
@@ -181,7 +172,6 @@ class KronosEngine:
                 signal = "STRONG_BEARISH"
             else:
                 signal = "NEUTRAL"
-
             print(
                 f"[KRONOS] Forecast: {move_pct:+.4%} | "
                 f"Signal: {signal} | "
@@ -194,7 +184,6 @@ class KronosEngine:
                 "predicted"  : median_final,
                 "last_price" : last_price
             }
-
         except Exception as e:
             print(f"[KRONOS] ❌ Forecast error: {e}")
             # CRITICAL: On failure → SKIP, never fake signal
@@ -233,9 +222,10 @@ class UpstoxDataFeed:
         Returns list of close prices (oldest → newest).
         Caches result for 55 seconds to avoid excess API calls.
 
-        ✅ FIX: NIFTY_SPOT_KEY contains pipe | and space
-        which must be URL-encoded or Upstox returns HTTP 400.
-        NSE_INDEX|Nifty 50 → NSE_INDEX%7CNifty%2050
+        ✅ FIX 1: URL-encode instrument key
+                  NSE_INDEX|Nifty 50 → NSE_INDEX%7CNifty%2050
+        ✅ FIX 2: Use intraday endpoint — NO date in URL
+                  /historical-candle/intraday/{key}/5minute
         """
         now = datetime.now(IST)
 
@@ -246,15 +236,16 @@ class UpstoxDataFeed:
         ):
             return self._candle_cache
 
-        from_date   = now.strftime("%Y-%m-%d")
-
-        # ✅ URL-encode the instrument key — pipe | and space
-        # are illegal unencoded in a URL path segment.
+        # ✅ FIX 1: URL-encode the instrument key
+        # Pipe | and space are illegal unencoded in a URL path
         encoded_key = quote(NIFTY_SPOT_KEY, safe="")
 
+        # ✅ FIX 2: Intraday endpoint — no date appended
+        # Wrong: /historical-candle/{key}/5minute/2026-12-11
+        # Right: /historical-candle/intraday/{key}/5minute
         url = (
             f"{UPSTOX_BASE_URL}/historical-candle/"
-            f"{encoded_key}/5minute/{from_date}"
+            f"intraday/{encoded_key}/5minute"
         )
 
         try:
@@ -276,6 +267,10 @@ class UpstoxDataFeed:
                 return closes
             else:
                 print(f"[DATA] ❌ Candles: HTTP {resp.status_code}")
+                try:
+                    print(f"[DATA] ❌ Response: {resp.text[:200]}")
+                except Exception:
+                    pass
         except Exception as e:
             print(f"[DATA] ❌ Candle error: {e}")
 
