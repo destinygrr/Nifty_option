@@ -1,0 +1,32 @@
+{
+  "day": {
+    "date": "2026-12-12",
+    "diagnostics": {},
+    "expiry": "2026-12-15",
+    "previous_date": "2026-12-11",
+    "previous_spot": 25921.8,
+    "previous_atm": 25900,
+    "opening_contracts": {
+      "CE": "NSE_FO|52814",
+      "PE": "NSE_FO|52815"
+    },
+    "new_training_cases": 0
+  },
+  "trades": [],
+  "learner": {
+    "weights": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "trained_ids": [],
+    "brier": []
+  }
+}
