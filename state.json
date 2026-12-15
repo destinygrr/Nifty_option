@@ -133,7 +133,7 @@
       },
       "market_seen": true,
       "opening_done": true,
-      "forecast_slot": "20261215110",
+      "forecast_slot": "20261215111",
       "forecasts": [
         {
           "at": "2026-12-15T11:08:28.471292+05:30",
@@ -142,6 +142,14 @@
           "reference_bar": "2026-12-15T11:00:00+05:30",
           "target_bar": "2026-12-15T11:15:00+05:30",
           "predicted_close": 25842.794921875
+        },
+        {
+          "at": "2026-12-15T11:30:50.429128+05:30",
+          "return_15m": 0.0002427122955726002,
+          "reference_close": 25895.5,
+          "reference_bar": "2026-12-15T11:25:00+05:30",
+          "target_bar": "2026-12-15T11:40:00+05:30",
+          "predicted_close": 25901.78515625
         }
       ]
     }
