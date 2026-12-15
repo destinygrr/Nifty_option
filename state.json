@@ -133,7 +133,7 @@
       },
       "market_seen": true,
       "opening_done": true,
-      "forecast_slot": "20261215120",
+      "forecast_slot": "20261215121",
       "forecasts": [
         {
           "at": "2026-12-15T11:08:28.471292+05:30",
@@ -158,6 +158,14 @@
           "reference_bar": "2026-12-15T11:55:00+05:30",
           "target_bar": "2026-12-15T12:10:00+05:30",
           "predicted_close": 25890.5234375
+        },
+        {
+          "at": "2026-12-15T12:30:31.145801+05:30",
+          "return_15m": 0.000446621366298805,
+          "reference_close": 25934.3,
+          "reference_bar": "2026-12-15T12:25:00+05:30",
+          "target_bar": "2026-12-15T12:40:00+05:30",
+          "predicted_close": 25945.8828125
         }
       ]
     }
@@ -522,6 +530,126 @@
       "closed": "2026-12-15T11:27:14.065763+05:30",
       "exit_price": 23.4,
       "evidence": "polled_LTP valuation touch"
+    },
+    {
+      "id": "4cacec90f888fe",
+      "day": "2026-12-15",
+      "strategy": "S3",
+      "key": "NSE_FO|52817",
+      "strike": 25950.0,
+      "side": "PE",
+      "expiry": "2026-12-15",
+      "entry": 37.45,
+      "entered": "2026-12-15T12:33:02.344122+05:30",
+      "target": 28.0,
+      "stop": null,
+      "direction": "DOWN",
+      "status": "VALUE_REACHED",
+      "shadow": false,
+      "features_snapshot": {
+        "key": "NSE_FO|52817",
+        "strike": 25950.0,
+        "side": "PE",
+        "expiry": "2026-12-15",
+        "market": {
+          "ltp": 37.45,
+          "volume": 349443575,
+          "oi": 12386075.0,
+          "close_price": 135.7,
+          "bid_price": 37.55,
+          "bid_qty": 780,
+          "ask_price": 37.65,
+          "ask_qty": 1430,
+          "prev_oi": 2587390.0
+        },
+        "greeks": {
+          "vega": 1.8906,
+          "theta": -134.0257,
+          "gamma": 0.0048,
+          "delta": -0.5412,
+          "iv": 17.46,
+          "pop": 36.44
+        },
+        "spot": 25956.1
+      },
+      "last": 26.7,
+      "last_seen": "2026-12-15T12:34:34.706668+05:30",
+      "checked_until": "2026-12-15T12:33:02.344122+05:30",
+      "entry_minute_excluded": true,
+      "gap_pct": -33.74084085738354,
+      "peer_iv": 16.398231333278076,
+      "time_to_expiry_years": 0.00033668365924657535,
+      "greek_scenarios": {
+        "spot_up_1pct_approx": 21.218177330399925,
+        "spot_down_1pct_approx": 302.1670037304,
+        "iv_up_1_percentage_point": 1.8906,
+        "provider_theta": -134.0257
+      },
+      "fair_model": "leave_one_out_peer_IV_Black_Scholes",
+      "severity": "25%+",
+      "closed": "2026-12-15T12:34:34.706668+05:30",
+      "exit_price": 26.7,
+      "evidence": "polled_LTP valuation touch"
+    },
+    {
+      "id": "4565351e8eb065",
+      "day": "2026-12-15",
+      "strategy": "S3",
+      "key": "NSE_FO|52819",
+      "strike": 26000.0,
+      "side": "PE",
+      "expiry": "2026-12-15",
+      "entry": 68.7,
+      "entered": "2026-12-15T12:33:02.344122+05:30",
+      "target": 52.8,
+      "stop": null,
+      "direction": "DOWN",
+      "status": "VALUE_REACHED",
+      "shadow": false,
+      "features_snapshot": {
+        "key": "NSE_FO|52819",
+        "strike": 26000.0,
+        "side": "PE",
+        "expiry": "2026-12-15",
+        "market": {
+          "ltp": 68.7,
+          "volume": 340419365,
+          "oi": 9117875.0,
+          "close_price": 171.05,
+          "bid_price": 69.1,
+          "bid_qty": 65,
+          "ask_price": 69.25,
+          "ask_qty": 650,
+          "prev_oi": 4109365.0
+        },
+        "greeks": {
+          "vega": 1.4393,
+          "theta": -96.324,
+          "gamma": 0.0038,
+          "delta": -0.7721,
+          "iv": 16.48,
+          "pop": 44.83
+        },
+        "spot": 25956.1
+      },
+      "last": 52.65,
+      "last_seen": "2026-12-15T12:34:34.706668+05:30",
+      "checked_until": "2026-12-15T12:33:02.344122+05:30",
+      "entry_minute_excluded": true,
+      "gap_pct": -30.123611165007443,
+      "peer_iv": 13.325983335784663,
+      "time_to_expiry_years": 0.00033668365924657535,
+      "greek_scenarios": {
+        "spot_up_1pct_approx": -72.40041393010003,
+        "spot_down_1pct_approx": 328.41368226989994,
+        "iv_up_1_percentage_point": 1.4393,
+        "provider_theta": -96.324
+      },
+      "fair_model": "leave_one_out_peer_IV_Black_Scholes",
+      "severity": "25%+",
+      "closed": "2026-12-15T12:34:34.706668+05:30",
+      "exit_price": 52.65,
+      "evidence": "polled_LTP valuation touch"
     }
   ],
   "outbox": [
@@ -618,6 +746,26 @@
     {
       "id": "exit-4f625c26db51e6",
       "text": "S3 | NIFTY 25950 CE\nVALUE_REACHED: \u20b937.83\nEvidence: completed_1m_candle\nID 4f625c26db51e6 | 11:28 IST",
+      "sent": true
+    },
+    {
+      "id": "entry-4cacec90f888fe",
+      "text": "S3 PAPER RESEARCH | NIFTY 25950 PE\nExpiry 2026-12-15 | 12:33:02 IST\nLTP/reference \u20b937.45\nFixed model value \u20b928.00; direction DOWN\nGap -33.7%; peer IV 16.40%\nNo stop: valuation watch only.\nIV 17.46% | \u0394 -0.541 | \u0393 0.00480\n\u0398 -134.03 | Vega 1.89 | OI 1.23861e+07\nExpiry in 0.12 days\nID 4cacec90f888fe",
+      "sent": true
+    },
+    {
+      "id": "entry-4565351e8eb065",
+      "text": "S3 PAPER RESEARCH | NIFTY 26000 PE\nExpiry 2026-12-15 | 12:33:02 IST\nLTP/reference \u20b968.70\nFixed model value \u20b952.80; direction DOWN\nGap -30.1%; peer IV 13.33%\nNo stop: valuation watch only.\nIV 16.48% | \u0394 -0.772 | \u0393 0.00380\n\u0398 -96.32 | Vega 1.44 | OI 9.11788e+06\nExpiry in 0.12 days\nID 4565351e8eb065",
+      "sent": true
+    },
+    {
+      "id": "exit-4cacec90f888fe",
+      "text": "S3 | NIFTY 25950 PE\nVALUE_REACHED: \u20b926.70\nEvidence: polled_LTP valuation touch\nID 4cacec90f888fe | 12:34 IST",
+      "sent": true
+    },
+    {
+      "id": "exit-4565351e8eb065",
+      "text": "S3 | NIFTY 26000 PE\nVALUE_REACHED: \u20b952.65\nEvidence: polled_LTP valuation touch\nID 4565351e8eb065 | 12:34 IST",
       "sent": true
     }
   ],
