@@ -251,7 +251,10 @@
           "reference_close": 25811.05,
           "reference_bar": "2026-12-16T09:30:00+05:30",
           "target_bar": "2026-12-16T09:45:00+05:30",
-          "predicted_close": 25801.033203125
+          "predicted_close": 25801.033203125,
+          "actual_return": -0.003277665960896514,
+          "absolute_error_pct": 0.28895842333030997,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T10:00:48.092797+05:30",
@@ -259,7 +262,10 @@
           "reference_close": 25749.45,
           "reference_bar": "2026-12-16T09:55:00+05:30",
           "target_bar": "2026-12-16T10:10:00+05:30",
-          "predicted_close": 25726.451171875
+          "predicted_close": 25726.451171875,
+          "actual_return": -2.135967952709983e-05,
+          "absolute_error_pct": 0.0871817771835981,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T10:30:39.999045+05:30",
@@ -267,7 +273,10 @@
           "reference_close": 25801.05,
           "reference_bar": "2026-12-16T10:25:00+05:30",
           "target_bar": "2026-12-16T10:40:00+05:30",
-          "predicted_close": 25828.21484375
+          "predicted_close": 25828.21484375,
+          "actual_return": 0.0005135449913860057,
+          "absolute_error_pct": 0.05393130802815449,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T11:38:51.190386+05:30",
@@ -275,7 +284,10 @@
           "reference_close": 25782.2,
           "reference_bar": "2026-12-16T11:30:00+05:30",
           "target_bar": "2026-12-16T11:45:00+05:30",
-          "predicted_close": 25774.6328125
+          "predicted_close": 25774.6328125,
+          "actual_return": -0.001157775519544546,
+          "absolute_error_pct": 0.08642711832194117,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T12:00:38.501589+05:30",
@@ -283,7 +295,10 @@
           "reference_close": 25752.8,
           "reference_bar": "2026-12-16T11:55:00+05:30",
           "target_bar": "2026-12-16T12:10:00+05:30",
-          "predicted_close": 25743.205078125
+          "predicted_close": 25743.205078125,
+          "actual_return": -0.0015474045540678771,
+          "absolute_error_pct": 0.11748267421406444,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T12:31:01.770065+05:30",
@@ -291,7 +306,10 @@
           "reference_close": 25690.85,
           "reference_bar": "2026-12-16T12:25:00+05:30",
           "target_bar": "2026-12-16T12:40:00+05:30",
-          "predicted_close": 25704.6015625
+          "predicted_close": 25704.6015625,
+          "actual_return": 0.0004982318607598124,
+          "absolute_error_pct": 0.0037038965234659216,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T13:00:53.844788+05:30",
@@ -299,7 +317,10 @@
           "reference_close": 25694.2,
           "reference_bar": "2026-12-16T12:55:00+05:30",
           "target_bar": "2026-12-16T13:10:00+05:30",
-          "predicted_close": 25693.4453125
+          "predicted_close": 25693.4453125,
+          "actual_return": 0.0011344972795415131,
+          "absolute_error_pct": 0.11638691805931911,
+          "direction_correct": false
         },
         {
           "at": "2026-12-16T13:30:47.281593+05:30",
@@ -307,7 +328,10 @@
           "reference_close": 25727.65,
           "reference_bar": "2026-12-16T13:25:00+05:30",
           "target_bar": "2026-12-16T13:40:00+05:30",
-          "predicted_close": 25719.03125
+          "predicted_close": 25719.03125,
+          "actual_return": -0.0007443353745872905,
+          "absolute_error_pct": 0.04093358701630079,
+          "direction_correct": true
         },
         {
           "at": "2026-12-16T14:00:42.609116+05:30",
@@ -315,7 +339,10 @@
           "reference_close": 25691.9,
           "reference_bar": "2026-12-16T13:55:00+05:30",
           "target_bar": "2026-12-16T14:10:00+05:30",
-          "predicted_close": 25695.21875
+          "predicted_close": 25695.21875,
+          "actual_return": -0.0010878915144462153,
+          "absolute_error_pct": 0.12170664684200139,
+          "direction_correct": false
         },
         {
           "at": "2026-12-16T14:30:57.507687+05:30",
@@ -323,9 +350,14 @@
           "reference_close": 25692.05,
           "reference_bar": "2026-12-16T14:25:00+05:30",
           "target_bar": "2026-12-16T14:40:00+05:30",
-          "predicted_close": 25684.931640625
+          "predicted_close": 25684.931640625,
+          "actual_return": -0.0011112386905677285,
+          "absolute_error_pct": 0.08341740197843617,
+          "direction_correct": true
         }
-      ]
+      ],
+      "new_training_cases": 1,
+      "reported": true
     }
   },
   "trades": [
@@ -1090,23 +1122,32 @@
       "id": "exit-ea185d035fd8b2",
       "text": "S1 | NIFTY 25800 CE\nSTOP: \u20b9172.31\nEvidence: completed_1m_candle\nID ea185d035fd8b2 | 11:38 IST",
       "sent": true
+    },
+    {
+      "id": "report-2026-12-16-0",
+      "text": "MY DAILY LEARNING REVIEW | 2026-12-16\nRecorded market session: 3\n\nWHAT I DID WELL\n- I have no verified target/value hit to call a success today.\n\nWHAT WENT WRONG\n- S1: 25800 CE hit its stop. I saved the entry conditions to compare with future results.\n\nWHAT THE RECORD IS TEACHING ME\n- Weak: buying calls: 0 targets and 1 stops across 1 sessions. Average paper result after assumed costs: -10.5% of entry premium. An observation only; not enough comparative evidence for a new rule.\n- I updated my small scoring model from 1 newly resolved alert(s). Kronos was not changed.\n\nWHAT I WILL TRY TOMORROW\n- Keep the entry rules while I collect more evidence. No extra filter is justified yet.\n- I will keep reviewing the opening and value-watch results. Their original rules stay fixed.\n\nMY 15\u201330 SESSION RECORD\n- 0 trial(s) recorded. Every keep/pause decision and daily plan is saved.\n- Next checkpoint: session 15. Calendar days without observed market data do not count.\nThese are observed patterns, not proven reasons. No forced new rule after a single win or loss.\n\nDETAILED RESULTS\nNIFTY PAPER REPORT | 2026-12-16 | 16:15 IST\nValues/returns are research estimates, not executed trades.\n\nS1: 1 alerts\n25800 CE: STOP; entry 191.45, last 169.80, net estimate -10.50%\n\nS2: 0 alerts\n\nS3: 0 alerts\n\nSilently followed skipped S1 setups: 0; targets missed 0; stops avoided 0.\n\nKronos underlying forecasts: 8/10 correct direction; MAE 0.100 percentage points.\n\nCounter trades (opposite option, shadow): 1\n25800 PE: STOP\n\nLearning: 1 resolved S1 samples. Warm-up; no learned filtering yet.\nForward Brier score: 0.2500 (lower is better; uncalibrated small sample).\nObserved CE/normal_iv: 0/1 targets. Association, not proven cause.\nS2 rules and S3 model are never rewritten by the learner. Losses can recur.\nS2: Opening alert skipped: runner/data started after 09:25 IST; no backdated entry.\nKronos: Native pretrained Kronos-mini forecast successful; no base-model fine-tuning.\n",
+      "sent": true
     }
   ],
   "learner": {
     "weights": [
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0,
-      0.0
+      -0.015,
+      -0.001579287107501326,
+      -0.004032,
+      -0.007869,
+      -0.0135,
+      -0.0021778799999999997,
+      -0.002011545,
+      -0.015,
+      -0.000391747192478454,
+      -0.003
     ],
-    "trained_ids": [],
-    "brier": []
+    "trained_ids": [
+      "ea185d035fd8b2"
+    ],
+    "brier": [
+      0.25
+    ]
   },
   "journal": {
     "version": 1,
@@ -1214,6 +1255,162 @@
         "active_rules": [],
         "active_forward": null,
         "new_training_cases": 0,
+        "milestone": false
+      },
+      "2026-12-16": {
+        "date": "2026-12-16",
+        "session_number": 3,
+        "market_session": true,
+        "today_summary": {
+          "S1": {
+            "alerts": 1,
+            "target": 0,
+            "stop": 1,
+            "unresolved": 0
+          },
+          "S2": {
+            "alerts": 0,
+            "target": 0,
+            "stop": 0,
+            "unresolved": 0
+          },
+          "S3": {
+            "alerts": 0,
+            "target": 0,
+            "stop": 0,
+            "unresolved": 0
+          }
+        },
+        "patterns": [
+          {
+            "tag": "side:CE",
+            "label": "buying calls",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          },
+          {
+            "tag": "iv:normal",
+            "label": "options with IV below 25%",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          },
+          {
+            "tag": "spread:tight",
+            "label": "options with a bid/ask gap of 1.5% or less",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          },
+          {
+            "tag": "forecast:small",
+            "label": "Kronos moves below 0.20%",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          },
+          {
+            "tag": "time:morning",
+            "label": "entries before noon",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          },
+          {
+            "tag": "oi:rising",
+            "label": "open interest rising by at least 10%",
+            "stats": {
+              "cases": 1,
+              "days": 1,
+              "wins": 0,
+              "losses": 1,
+              "mean_net_pct": -10.497388352050141
+            },
+            "comparison": {
+              "cases": 0,
+              "days": 0,
+              "wins": 0,
+              "losses": 0,
+              "mean_net_pct": null
+            },
+            "difference_pct": null,
+            "candidate_action": null
+          }
+        ],
+        "actions": [],
+        "tomorrow_policy": null,
+        "evaluated_rule": null,
+        "tomorrow_policies": [],
+        "evaluated_rules": [],
+        "active_rules": [],
+        "active_forward": null,
+        "new_training_cases": 1,
         "milestone": false
       }
     },
