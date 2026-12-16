@@ -4,10 +4,11 @@
 # ✅ FIXED: Uses shiyu-coder/Kronos native classes (not transformers)
 # ✅ FIXED: All imports use bot. prefix
 # ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
-# ✅ FIXED: Intraday endpoint — no date in URL
 # ✅ FIXED: Spot price KeyError — use first item from response
-# ✅ FIXED: 5minute interval rejected (UDAPI1076) →
-#           fetch 1minute + aggregate 5→1 into 5-min OHLCV bars
+# ✅ FIXED: v3 API endpoint (matches original nifty_options_bot.py)
+# ✅ FIXED: 5-min candles fetched directly — no 1-min aggregation
+# ✅ FIXED: 18-day history + intraday merge (matches original)
+# ✅ FIXED: sample_count=3, verbose=False (matches original)
 # ✅ Signal check every 60 seconds
 # ============================================================
 import os
@@ -36,7 +37,6 @@ from bot.config import (
     KRONOS_MIN_CONTEXT,
     KRONOS_CONTEXT_BARS,
     KRONOS_FORECAST_BARS,
-    KRONOS_SAMPLES,
     KRONOS_TEMPERATURE,
     KRONOS_TOP_P,
     KRONOS_SIGNAL_THRESHOLD,
@@ -61,24 +61,30 @@ from bot.telegram_alerts import (
     get_ist_time,
     format_ist
 )
+
+# ── v3 base URL (original uses /v3/ for historical candles) ──
+UPSTOX_V3_URL = "https://api.upstox.com/v3"
+
+
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
 class KronosEngine:
     """
     Kronos-mini wrapper using shiyu-coder/Kronos native classes.
-    Loading sequence:
+    Loading sequence matches original nifty_options_bot.py:
       1. sys.path.insert → cloned kronos_src/
       2. from model import Kronos, KronosTokenizer, KronosPredictor
       3. snapshot_download model weights from HuggingFace
       4. KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-2k")
       5. Kronos.from_pretrained(local_model_dir)
-      6. KronosPredictor(model, tokenizer, max_context=2048)
-    Forecast:
-      - Builds a pandas DataFrame of OHLC from Upstox candles
-      - Calls predictor.predict(df, x_timestamp, y_timestamp, ...)
-      - Returns predicted close 3 bars (15 min) ahead
-      - Signal: STRONG_BULLISH / STRONG_BEARISH / NEUTRAL / SKIP
+      6. KronosPredictor(model, tokenizer, max_context=256)
+    Forecast matches original:
+      - sample_count=3 (original uses 3, not 5)
+      - verbose=False (original passes this)
+      - T=1.0, top_p=0.9 (matches original)
+      - pred_len=3 (3 bars × 5 min = 15 min ahead)
+    Signal: STRONG_BULLISH / STRONG_BEARISH / NEUTRAL / SKIP
     If model fails at ANY point → SKIP (never fake a signal)
     """
     def __init__(self):
@@ -133,13 +139,13 @@ class KronosEngine:
             model = Kronos.from_pretrained(local_model_dir)
             print("[KRONOS] ✅ Kronos model loaded")
             # ── Step 7: Create predictor ──────────────────────
-            # Kronos-mini max_context = 2048
+            # max_context=256 matches original
             # GitHub Actions = CPU only, so device="cpu"
             self.predictor = KronosPredictor(
                 model,
                 tokenizer,
                 device      = "cpu",
-                max_context = KRONOS_CONTEXT_BARS
+                max_context = KRONOS_CONTEXT_BARS   # 256
             )
             self.available = True
             print("[KRONOS] ✅ KronosPredictor ready (CPU)")
@@ -153,12 +159,20 @@ class KronosEngine:
     def forecast(self, candles: list) -> dict:
         """
         Run Kronos-mini on completed 5-min NIFTY candles.
+
+        Matches original nifty_options_bot.py forecast() exactly:
+          - Takes last 256 completed 5-min bars
+          - Minimum 120 bars required
+          - sample_count=3  ← matches original (not 5)
+          - verbose=False   ← matches original
+          - T=1.0, top_p=0.9
+          - pred_len=3 (3 bars = 15 min ahead)
+          - Skip threshold: abs(f) < 0.001 in original (0.1%)
+            but we use 0.20% per your confirmed override
+
         Args:
             candles: list of [timestamp, open, high, low, close, volume]
-                     from Upstox, oldest first.
-        Uses last KRONOS_CONTEXT_BARS (256) candles.
-        Needs minimum KRONOS_MIN_CONTEXT (120) candles.
-        Forecasts KRONOS_FORECAST_BARS (3) bars = 15 minutes ahead.
+                     oldest first, only completed bars.
         Returns:
         {
           "signal"    : "STRONG_BULLISH"|"STRONG_BEARISH"|
@@ -172,21 +186,21 @@ class KronosEngine:
         if not self.available or self.predictor is None:
             print("[KRONOS] ❌ Predictor not available — SKIP")
             return self._skip(0.0)
-        # ── Minimum bars check ────────────────────────────────
+        # ── Minimum bars check (matches original: 120 minimum) ─
         if len(candles) < KRONOS_MIN_CONTEXT:
             print(
                 f"[KRONOS] ❌ Only {len(candles)} candles — "
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
             return self._skip(0.0)
-        # ── Use last N completed candles ──────────────────────
-        context = candles[-KRONOS_CONTEXT_BARS:]
-        last_close = context[-1][4]  # close price
+        # ── Use last 256 completed candles (matches original) ──
+        context    = candles[-KRONOS_CONTEXT_BARS:]
+        last_close = context[-1][4]  # close of last bar
         try:
-            # ── Build input DataFrame (OHLC required) ─────────
-            # Kronos expects: df with columns [open, high, low, close]
-            # Volume/amount are optional.
-            # Upstox candle format: [timestamp, O, H, L, C, vol]
+            # ── Build input DataFrame ─────────────────────────
+            # Original: df[['open','high','low','close','volume']]
+            # Nifty spot index has no traded volume — preserve
+            # zero, never fabricate it (original comment kept).
             timestamps = []
             opens      = []
             highs      = []
@@ -194,52 +208,70 @@ class KronosEngine:
             closes     = []
             volumes    = []
             for c in context:
-                timestamps.append(pd.Timestamp(c[0]))
+                # Original uses parse(b[0]).replace(tzinfo=None)
+                ts = datetime.fromisoformat(c[0]) if isinstance(c[0], str) else c[0]
+                if hasattr(ts, 'tzinfo') and ts.tzinfo is not None:
+                    ts = ts.replace(tzinfo=None)
+                timestamps.append(pd.Timestamp(ts))
                 opens.append(float(c[1]))
                 highs.append(float(c[2]))
                 lows.append(float(c[3]))
                 closes.append(float(c[4]))
                 volumes.append(float(c[5]) if len(c) > 5 else 0.0)
-            x_df = pd.DataFrame({
+            df = pd.DataFrame({
                 "open"   : opens,
                 "high"   : highs,
                 "low"    : lows,
                 "close"  : closes,
                 "volume" : volumes,
             })
-            x_timestamp = pd.Series(timestamps)
-            # ── Build y_timestamp for forecast horizon ────────
-            # 3 bars ahead × 5 min = 15 minutes
-            last_ts = timestamps[-1]
-            y_timestamps = []
-            for i in range(1, KRONOS_FORECAST_BARS + 1):
-                y_timestamps.append(
-                    last_ts + pd.Timedelta(minutes=5 * i)
-                )
-            y_timestamp = pd.Series(y_timestamps)
+            # ── x_timestamp: naive datetimes (matches original) ─
+            x = pd.Series(timestamps)
+            # ── y_timestamp: 3 bars × 5 min ahead ────────────
+            # Original: y=pd.Series([x.iloc[-1]+timedelta(minutes=5*i) for i in (1,2,3)])
+            y = pd.Series([
+                x.iloc[-1] + pd.Timedelta(minutes=5 * i)
+                for i in (1, 2, 3)
+            ])
             print(
                 f"[KRONOS] Running forecast | "
                 f"Context: {len(context)} bars | "
                 f"Last close: ₹{last_close:,.2f} | "
-                f"Horizon: {KRONOS_FORECAST_BARS} bars"
+                f"Horizon: 3 bars (15 min)"
             )
-            # ── Run prediction ────────────────────────────────
-            pred_df = self.predictor.predict(
-                df           = x_df,
-                x_timestamp  = x_timestamp,
-                y_timestamp  = y_timestamp,
-                pred_len     = KRONOS_FORECAST_BARS,
-                T            = KRONOS_TEMPERATURE,
-                top_p        = KRONOS_TOP_P,
-                sample_count = KRONOS_SAMPLES,
+            # ── Run prediction — matches original exactly ─────
+            # sample_count=3  ← original uses 3
+            # verbose=False   ← original passes this
+            # T=1.0, top_p=0.9, pred_len=3
+            pred = self.predictor.predict(
+                df           = df[['open', 'high', 'low', 'close', 'volume']],
+                x_timestamp  = x,
+                y_timestamp  = y,
+                pred_len     = KRONOS_FORECAST_BARS,   # 3
+                T            = KRONOS_TEMPERATURE,      # 1.0
+                top_p        = KRONOS_TOP_P,            # 0.9
+                sample_count = 3,                       # matches original
+                verbose      = False,                   # matches original
             )
-            print(f"[KRONOS] Prediction output:\n{pred_df}")
-            # ── Extract predicted close at last forecast bar ──
-            # pred_df has columns: open, high, low, close, ...
-            # We want the 'close' of the last row (bar 3 = +15 min)
-            predicted_close = float(pred_df["close"].iloc[-1])
-            move_pct = (predicted_close - last_close) / last_close
+            print(f"[KRONOS] Prediction output:\n{pred}")
+            # ── Extract return (matches original) ─────────────
+            # Original: value = float(pred['close'].iloc[-1]) /
+            #                   float(df['close'].iloc[-1]) - 1
+            predicted_close = float(pred['close'].iloc[-1])
+            move_pct = predicted_close / float(df['close'].iloc[-1]) - 1
+            # ── Outlier / invalid check (matches original) ────
+            # Original: if not math.isfinite(value) or abs(value)>.05:
+            #               raise RuntimeError('Kronos invalid/outlier forecast')
+            import math
+            if not math.isfinite(move_pct) or abs(move_pct) > 0.05:
+                print(
+                    f"[KRONOS] ❌ Invalid/outlier forecast: "
+                    f"{move_pct:+.4%} — SKIP"
+                )
+                return self._skip(last_close)
             # ── Signal mapping ────────────────────────────────
+            # Your confirmed override: threshold = 0.20%
+            # (Original uses 0.10% / abs(f)<0.001 for no-signal)
             if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
                 signal = "STRONG_BULLISH"
             elif move_pct <= -KRONOS_SIGNAL_THRESHOLD:    # -0.20%
@@ -283,7 +315,15 @@ class UpstoxDataFeed:
     """
     Fetches NIFTY data from Upstox API.
     Read-only — no order placement here.
-    Now returns FULL candle data (not just closes) for Kronos.
+
+    Candle fetching matches original nifty_options_bot.py exactly:
+      - Uses /v3/ historical-candle endpoint (not v2)
+      - Fetches 5-min candles directly (no 1-min aggregation)
+      - History: past 18 calendar days via v3 historical endpoint
+      - Intraday: today's bars via v3 intraday endpoint
+      - Merges both, deduplicates by timestamp, sorts oldest→newest
+      - Filters: only bars where bar_time + 5min <= now (completed)
+      - Takes last 256 → passes to Kronos
     """
     def __init__(self, access_token: str):
         self.access_token       = access_token
@@ -294,132 +334,179 @@ class UpstoxDataFeed:
         self._candle_cache      = []
         self._last_candle_fetch = None
 
+    def _parse_ts(self, s):
+        """Parse ISO timestamp string to IST-aware datetime."""
+        return datetime.fromisoformat(s).astimezone(IST)
+
     def get_nifty_candles(self) -> list:
         """
-        Fetch NIFTY 5-min candles from Upstox.
+        Fetch NIFTY 5-min candles — 18-day history + today intraday.
 
-        ✅ FIX (UDAPI1076): Upstox intraday endpoint only accepts
-           1minute or 30minute. The 5minute interval is rejected
-           with HTTP 400. We fetch 1-minute candles and aggregate
-           every 5 consecutive bars into one 5-min OHLCV candle
-           entirely inside this function. The rest of the bot
-           sees clean 5-min candles — nothing else changes.
+        Matches original nifty_options_bot.py candles() + forecast():
 
-        Aggregation rule per group of 5 x 1-min bars:
-          timestamp = group[0][0]   ← open of first bar
-          open      = group[0][1]
-          high      = max(c[2] for c in group)
-          low       = min(c[3] for c in group)
-          close     = group[4][4]   ← close of last bar
-          volume    = sum(c[5] for c in group)
+        STEP 1 — Historical (past 18 calendar days):
+          Endpoint: GET /v3/historical-candle/{key}/minutes/5/{end}/{start}
+          end   = yesterday (t.date() - 1 day)
+          start = 18 days ago (t.date() - 18 days)
+          Returns ~252 completed 5-min bars across ~4 trading days
+          → This alone gives Kronos enough bars from day one
 
-        Only COMPLETE groups of 5 are kept.
-        Incomplete trailing group (e.g. current in-progress
-        bar) is intentionally discarded so Kronos always
-        receives only fully-closed candles.
+        STEP 2 — Today's intraday:
+          Endpoint: GET /v3/historical-candle/intraday/{key}/minutes/5
+          Returns today's 5-min bars so far
 
-        ✅ FIX: URL-encode instrument key
-                NSE_INDEX|Nifty 50 → NSE_INDEX%7CNifty%2050
-        ✅ Cache: 55 seconds (avoid flooding API)
-        ✅ Returns full OHLCV list oldest → newest
+        STEP 3 — Merge exactly as original:
+          rows = {b[0]:b for b in history+intraday
+                  if parse(b[0])+timedelta(minutes=5)<=now}
+          bars = [rows[k] for k in sorted(rows)][-256:]
+
+        STEP 4 — Return up to 256 completed bars oldest→newest
+
+        ✅ Cache: 55 seconds
+        ✅ v3 API (original uses v3 for all candle endpoints)
+        ✅ 5-min candles directly (no 1-min aggregation)
+        ✅ URL-encoded instrument key
         """
-        now = datetime.now(IST)
+        now_ist = datetime.now(IST)
 
         # ── Return fresh cache if still valid ─────────────────
         if (
             self._last_candle_fetch and
-            (now - self._last_candle_fetch).seconds < 55
+            (now_ist - self._last_candle_fetch).seconds < 55
         ):
             return self._candle_cache
 
-        # ── URL-encode instrument key ──────────────────────────
-        # NSE_INDEX|Nifty 50  →  NSE_INDEX%7CNifty%2050
         encoded_key = quote(NIFTY_SPOT_KEY, safe="")
+        all_bars    = {}  # timestamp → bar (dedup by timestamp)
 
-        # ── Endpoint: 1minute intraday (only valid interval) ──
-        # ❌ /5minute  →  HTTP 400  UDAPI1076
-        # ✅ /1minute  →  HTTP 200  (we aggregate below)
-        url = (
-            f"{UPSTOX_BASE_URL}/historical-candle/"
-            f"intraday/{encoded_key}/1minute"
-        )
-
+        # ──────────────────────────────────────────────────────
+        # STEP 1: Historical 5-min candles — past 18 calendar days
+        # Original:
+        #   end   = (t.date() - timedelta(days=1)).isoformat()
+        #   start = (t.date() - timedelta(days=18)).isoformat()
+        #   path  = f'/v3/historical-candle/{encoded}/minutes/5/{end}/{start}'
+        # ──────────────────────────────────────────────────────
         try:
-            resp = requests.get(url, headers=self.headers, timeout=10)
-
-            if resp.status_code != 200:
-                print(
-                    f"[DATA] ❌ 1min candles: "
-                    f"HTTP {resp.status_code} | "
-                    f"{resp.text[:200]}"
-                )
-                return self._candle_cache  # return last cache on error
-
-            raw_candles = resp.json()["data"]["candles"]
-            # Upstox returns newest-first → reverse to oldest-first
-            raw_candles = list(reversed(raw_candles))
-            n_raw = len(raw_candles)
-
-            if n_raw == 0:
-                print("[DATA] ⚠️ Empty 1min candle data from Upstox")
-                return self._candle_cache
-
-            # ── Aggregate 5 x 1-min bars → 1 x 5-min bar ─────
-            # Only keep COMPLETE groups of exactly 5 bars.
-            # Discard any trailing incomplete group so Kronos
-            # always gets fully-closed candles.
-            five_min_candles = []
-            n_complete_groups = n_raw // 5  # integer division
-
-            for g in range(n_complete_groups):
-                start = g * 5
-                group = raw_candles[start : start + 5]  # 5 bars
-
-                agg_timestamp = group[0][0]                        # open ts of first bar
-                agg_open      = float(group[0][1])                 # open of first bar
-                agg_high      = max(float(c[2]) for c in group)    # max high
-                agg_low       = min(float(c[3]) for c in group)    # min low
-                agg_close     = float(group[4][4])                 # close of last bar
-                agg_volume    = sum(
-                    float(c[5]) if len(c) > 5 else 0.0
-                    for c in group
-                )
-
-                five_min_candles.append([
-                    agg_timestamp,
-                    agg_open,
-                    agg_high,
-                    agg_low,
-                    agg_close,
-                    agg_volume,
-                ])
-
-            # ── Cache and log ──────────────────────────────────
-            self._candle_cache      = five_min_candles
-            self._last_candle_fetch = now
-
-            if five_min_candles:
-                latest = five_min_candles[-1]
-                print(
-                    f"[DATA] ✅ {len(five_min_candles)} x5min candles "
-                    f"(from {n_raw} x1min) | "
-                    f"Latest close: ₹{latest[4]:,.2f}"
-                )
+            end_date   = (now_ist.date() - timedelta(days=1)).isoformat()
+            start_date = (now_ist.date() - timedelta(days=18)).isoformat()
+            hist_url   = (
+                f"{UPSTOX_V3_URL}/historical-candle/"
+                f"{encoded_key}/minutes/5/{end_date}/{start_date}"
+            )
+            resp = requests.get(
+                hist_url, headers=self.headers, timeout=15
+            )
+            if resp.status_code == 200:
+                body = resp.json()
+                if body.get("status") == "success":
+                    hist_bars = body["data"]["candles"]
+                    for b in hist_bars:
+                        all_bars[b[0]] = b
+                    print(
+                        f"[DATA] ✅ Historical 5min: "
+                        f"{len(hist_bars)} bars "
+                        f"({start_date} → {end_date})"
+                    )
+                else:
+                    print(
+                        f"[DATA] ⚠️ Historical response not success: "
+                        f"{body.get('status')}"
+                    )
             else:
-                # Edge case: fewer than 5 raw candles (pre-market)
                 print(
-                    f"[DATA] ⚠️ Only {n_raw} x1min bars — "
-                    f"need ≥5 for first 5-min candle"
+                    f"[DATA] ⚠️ Historical fetch: "
+                    f"HTTP {resp.status_code} | "
+                    f"{resp.text[:150]}"
                 )
-
-            return five_min_candles
-
         except Exception as e:
-            print(f"[DATA] ❌ Candle fetch/aggregation error: {e}")
-            import traceback
-            traceback.print_exc()
+            print(f"[DATA] ⚠️ Historical fetch error: {e}")
 
-        return self._candle_cache  # return last cache on any exception
+        # ──────────────────────────────────────────────────────
+        # STEP 2: Today's intraday 5-min candles
+        # Original:
+        #   path = f'/v3/historical-candle/intraday/{encoded}/minutes/5'
+        # ──────────────────────────────────────────────────────
+        try:
+            intraday_url = (
+                f"{UPSTOX_V3_URL}/historical-candle/"
+                f"intraday/{encoded_key}/minutes/5"
+            )
+            resp = requests.get(
+                intraday_url, headers=self.headers, timeout=10
+            )
+            if resp.status_code == 200:
+                body = resp.json()
+                if body.get("status") == "success":
+                    intraday_bars = body["data"]["candles"]
+                    for b in intraday_bars:
+                        all_bars[b[0]] = b
+                    print(
+                        f"[DATA] ✅ Intraday 5min: "
+                        f"{len(intraday_bars)} bars today"
+                    )
+                else:
+                    print(
+                        f"[DATA] ⚠️ Intraday response not success: "
+                        f"{body.get('status')}"
+                    )
+            else:
+                print(
+                    f"[DATA] ⚠️ Intraday fetch: "
+                    f"HTTP {resp.status_code} | "
+                    f"{resp.text[:150]}"
+                )
+        except Exception as e:
+            print(f"[DATA] ⚠️ Intraday fetch error: {e}")
+
+        if not all_bars:
+            print("[DATA] ❌ Zero 5-min bars from both sources")
+            return self._candle_cache
+
+        # ──────────────────────────────────────────────────────
+        # STEP 3: Filter completed bars + sort + take last 256
+        # Matches original exactly:
+        #   rows = {b[0]:b for b in history+intraday
+        #           if parse(b[0])+timedelta(minutes=5)<=t}
+        #   bars = [rows[k] for k in sorted(rows)][-256:]
+        # ──────────────────────────────────────────────────────
+        completed = {}
+        for ts_str, b in all_bars.items():
+            try:
+                bar_time = self._parse_ts(ts_str)
+                if bar_time + timedelta(minutes=5) <= now_ist:
+                    completed[ts_str] = b
+            except Exception:
+                pass  # skip unparseable timestamps
+
+        # Sort by timestamp string (ISO strings sort lexicographically)
+        # Take last 256 — matches original [-256:]
+        sorted_bars = [
+            completed[k]
+            for k in sorted(completed)
+        ][-KRONOS_CONTEXT_BARS:]  # [-256:]
+
+        # ── Cache and log ──────────────────────────────────────
+        self._candle_cache      = sorted_bars
+        self._last_candle_fetch = now_ist
+
+        if sorted_bars:
+            latest    = sorted_bars[-1]
+            n         = len(sorted_bars)
+            kronos_ok = (
+                "✅ KRONOS CAN FIRE"
+                if n >= KRONOS_MIN_CONTEXT
+                else f"❌ NEED {KRONOS_MIN_CONTEXT - n} MORE BARS"
+            )
+            print(
+                f"[DATA] ✅ {n} x5min candles "
+                f"(merged history+intraday) | "
+                f"Latest close: ₹{float(latest[4]):,.2f} | "
+                f"{kronos_ok}"
+            )
+        else:
+            print("[DATA] ⚠️ No completed 5-min bars after filtering")
+
+        return sorted_bars
 
     def get_nifty_spot(self) -> float:
         """
@@ -651,16 +738,15 @@ class MainEngine:
             print(f"[MAIN] ⏰ {now_str} — Outside signal hours")
             return False
 
-        # Fetch candles — now returns aggregated 5-min OHLCV
-        # (1min fetch + aggregation happens inside get_nifty_candles)
+        # Fetch candles — v3, 18-day history + intraday, 5-min
         candles = self.data_feed.get_nifty_candles()
         if not candles:
             print("[MAIN] ❌ No candle data — skipping cycle")
             return False
 
-        # Track market open price (close of first 5-min candle)
+        # Track market open price (close of first candle)
         if self.nifty_open == 0.0:
-            self.nifty_open = candles[0][4]
+            self.nifty_open = float(candles[0][4])
 
         # Run Kronos forecast
         result   = self.kronos.forecast(candles)
