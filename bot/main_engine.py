@@ -1,18 +1,17 @@
 # ============================================================
 # bot/main_engine.py
 # MASTER ORCHESTRATOR — GITHUB ACTIONS COMPATIBLE
-# ✅ FIXED: Uses shiyu-coder/Kronos native classes (not transformers)
-# ✅ FIXED: All imports use bot. prefix
-# ✅ FIXED: URL-encode instrument key (HTTP 400 fix)
-# ✅ FIXED: Spot price KeyError — use first item from response
-# ✅ FIXED: v3 API endpoint (matches original nifty_options_bot.py)
-# ✅ FIXED: 5-min candles fetched directly — no 1-min aggregation
-# ✅ FIXED: 18-day history + intraday merge (matches original)
+# ✅ FIXED: v3 API for all candle endpoints (matches original)
+# ✅ FIXED: 5-min candles fetched directly — no aggregation
+# ✅ FIXED: 18-day history fetch → 250+ bars from day one
+# ✅ FIXED: Merge history + intraday, only completed bars
+# ✅ FIXED: Outlier check abs(move_pct) > 0.05 → SKIP
 # ✅ FIXED: sample_count=3, verbose=False (matches original)
 # ✅ Signal check every 60 seconds
 # ============================================================
 import os
 import sys
+import math
 import time
 import json
 import argparse
@@ -22,26 +21,25 @@ import pandas as pd
 from datetime import datetime, date, timedelta
 from urllib.parse import quote
 import pytz
-# ── Kronos-mini via shiyu-coder/Kronos source classes ────────
-# NOTE: We do NOT import transformers AutoModel/AutoTokenizer.
-# Kronos has its own Kronos, KronosTokenizer, KronosPredictor
-# classes inside the cloned repo. They are imported at runtime
-# inside KronosEngine.__init__ after sys.path.insert.
+
 from huggingface_hub import snapshot_download
-# ── Bot package imports (bot. prefix required for GitHub Actions)
+
 from bot.config import (
     IST,
     TOTAL_CAPITAL,
     KRONOS_MODEL_ID,
+    KRONOS_TOKENIZER_ID,
     KRONOS_COMMIT_HASH,
     KRONOS_MIN_CONTEXT,
     KRONOS_CONTEXT_BARS,
     KRONOS_FORECAST_BARS,
+    KRONOS_SAMPLES,
     KRONOS_TEMPERATURE,
     KRONOS_TOP_P,
     KRONOS_SIGNAL_THRESHOLD,
     KRONOS_FORECAST_MAX_AGE,
     UPSTOX_BASE_URL,
+    UPSTOX_V3_URL,
     UPSTOX_ACCESS_TOKEN,
     NIFTY_SPOT_KEY,
     INDEX_LOT_SIZE,
@@ -62,39 +60,43 @@ from bot.telegram_alerts import (
     format_ist
 )
 
-# ── v3 base URL (original uses /v3/ for historical candles) ──
-UPSTOX_V3_URL = "https://api.upstox.com/v3"
-
-
 # ============================================================
 # KRONOS-MINI ENGINE
 # ============================================================
 class KronosEngine:
     """
     Kronos-mini wrapper using shiyu-coder/Kronos native classes.
-    Loading sequence matches original nifty_options_bot.py:
+
+    Loading sequence:
       1. sys.path.insert → cloned kronos_src/
       2. from model import Kronos, KronosTokenizer, KronosPredictor
       3. snapshot_download model weights from HuggingFace
-      4. KronosTokenizer.from_pretrained("NeoQuasar/Kronos-Tokenizer-2k")
+      4. KronosTokenizer.from_pretrained(KRONOS_TOKENIZER_ID)
       5. Kronos.from_pretrained(local_model_dir)
-      6. KronosPredictor(model, tokenizer, max_context=256)
-    Forecast matches original:
-      - sample_count=3 (original uses 3, not 5)
-      - verbose=False (original passes this)
-      - T=1.0, top_p=0.9 (matches original)
-      - pred_len=3 (3 bars × 5 min = 15 min ahead)
-    Signal: STRONG_BULLISH / STRONG_BEARISH / NEUTRAL / SKIP
+      6. KronosPredictor(model, tokenizer, device="cpu",
+                         max_context=KRONOS_CONTEXT_BARS)
+
+    Forecast:
+      - Builds pandas DataFrame from OHLCV candles
+      - Calls predictor.predict(df, x_timestamp, y_timestamp, ...)
+      - sample_count=3, verbose=False (matches original exactly)
+      - Outlier check: abs(move_pct) > 0.05 → SKIP (matches original)
+      - Signal threshold: ±0.20%
+      - Returns STRONG_BULLISH / STRONG_BEARISH / NEUTRAL / SKIP
+
     If model fails at ANY point → SKIP (never fake a signal)
     """
+
     def __init__(self):
         print("[KRONOS] Loading Kronos-mini (4.1M params)...")
-        print(f"[KRONOS] Model: {KRONOS_MODEL_ID}")
-        print(f"[KRONOS] Commit: {KRONOS_COMMIT_HASH[:12]}...")
+        print(f"[KRONOS] Model  : {KRONOS_MODEL_ID}")
+        print(f"[KRONOS] Tokenizer: {KRONOS_TOKENIZER_ID}")
+        print(f"[KRONOS] Commit : {KRONOS_COMMIT_HASH[:12]}...")
         self.predictor = None
         self.available = False
+
         try:
-            # ── Step 1: Add cloned Kronos source to sys.path ─
+            # ── Step 1: Add cloned Kronos source to sys.path ──
             kronos_src = os.environ.get("KRONOS_SRC", "")
             if not kronos_src or not os.path.isdir(kronos_src):
                 print(
@@ -102,23 +104,29 @@ class KronosEngine:
                     f"'{kronos_src}'"
                 )
                 print(
-                    "[KRONOS] ❌ The workflow must clone "
+                    "[KRONOS] ❌ Workflow must clone "
                     "shiyu-coder/Kronos into kronos_src/"
                 )
                 return
             sys.path.insert(0, kronos_src)
             print(f"[KRONOS] ✅ Added to sys.path: {kronos_src}")
+
             # ── Step 2: Import Kronos native classes ──────────
             from model import Kronos, KronosTokenizer, KronosPredictor
-            print("[KRONOS] ✅ Imported Kronos, KronosTokenizer, KronosPredictor")
-            # ── Step 3: Download model weights from HuggingFace
-            print("[KRONOS] Downloading model weights...")
+            print(
+                "[KRONOS] ✅ Imported Kronos, "
+                "KronosTokenizer, KronosPredictor"
+            )
+
+            # ── Step 3: Download model weights ────────────────
+            print("[KRONOS] Downloading / loading from cache...")
             local_model_dir = snapshot_download(
                 repo_id  = KRONOS_MODEL_ID,
                 revision = KRONOS_COMMIT_HASH
             )
             print(f"[KRONOS] ✅ Weights at: {local_model_dir}")
-            # ── Step 4: Peek at config.json for debug info ────
+
+            # ── Step 4: Peek config.json for debug ────────────
             cfg_path = os.path.join(local_model_dir, "config.json")
             if os.path.exists(cfg_path):
                 with open(cfg_path) as f:
@@ -127,29 +135,30 @@ class KronosEngine:
                     f"[KRONOS] Config keys: "
                     f"{list(cfg_dict.keys())[:8]}..."
                 )
+
             # ── Step 5: Load tokenizer ────────────────────────
-            # Kronos-mini requires Kronos-Tokenizer-2k (2048 ctx)
             print("[KRONOS] Loading KronosTokenizer...")
             tokenizer = KronosTokenizer.from_pretrained(
-                "NeoQuasar/Kronos-Tokenizer-2k"
+                KRONOS_TOKENIZER_ID
             )
             print("[KRONOS] ✅ KronosTokenizer loaded")
+
             # ── Step 6: Load model ────────────────────────────
             print("[KRONOS] Loading Kronos model...")
             model = Kronos.from_pretrained(local_model_dir)
             print("[KRONOS] ✅ Kronos model loaded")
+
             # ── Step 7: Create predictor ──────────────────────
-            # max_context=256 matches original
-            # GitHub Actions = CPU only, so device="cpu"
             self.predictor = KronosPredictor(
                 model,
                 tokenizer,
                 device      = "cpu",
-                max_context = KRONOS_CONTEXT_BARS   # 256
+                max_context = KRONOS_CONTEXT_BARS
             )
             self.available = True
             print("[KRONOS] ✅ KronosPredictor ready (CPU)")
             print("[KRONOS] ✅ Kronos-mini loaded successfully")
+
         except Exception as e:
             print(f"[KRONOS] ❌ Failed to load: {e}")
             import traceback
@@ -160,19 +169,16 @@ class KronosEngine:
         """
         Run Kronos-mini on completed 5-min NIFTY candles.
 
-        Matches original nifty_options_bot.py forecast() exactly:
-          - Takes last 256 completed 5-min bars
-          - Minimum 120 bars required
-          - sample_count=3  ← matches original (not 5)
-          - verbose=False   ← matches original
-          - T=1.0, top_p=0.9
-          - pred_len=3 (3 bars = 15 min ahead)
-          - Skip threshold: abs(f) < 0.001 in original (0.1%)
-            but we use 0.20% per your confirmed override
-
         Args:
             candles: list of [timestamp, open, high, low, close, volume]
-                     oldest first, only completed bars.
+                     oldest first — only completed bars.
+
+        Uses last KRONOS_CONTEXT_BARS (256) candles.
+        Needs minimum KRONOS_MIN_CONTEXT (120) candles.
+        Forecasts KRONOS_FORECAST_BARS (3) bars = 15 min ahead.
+        sample_count=3, verbose=False — matches original exactly.
+        Outlier: abs(move_pct) > 0.05 → SKIP (matches original).
+
         Returns:
         {
           "signal"    : "STRONG_BULLISH"|"STRONG_BEARISH"|
@@ -182,102 +188,90 @@ class KronosEngine:
           "last_price": float
         }
         """
-        # ── Kronos not loaded ─────────────────────────────────
         if not self.available or self.predictor is None:
             print("[KRONOS] ❌ Predictor not available — SKIP")
             return self._skip(0.0)
-        # ── Minimum bars check (matches original: 120 minimum) ─
+
         if len(candles) < KRONOS_MIN_CONTEXT:
             print(
                 f"[KRONOS] ❌ Only {len(candles)} candles — "
                 f"need {KRONOS_MIN_CONTEXT} minimum. SKIP."
             )
             return self._skip(0.0)
-        # ── Use last 256 completed candles (matches original) ──
+
         context    = candles[-KRONOS_CONTEXT_BARS:]
-        last_close = context[-1][4]  # close of last bar
+        last_close = context[-1][4]
+
         try:
-            # ── Build input DataFrame ─────────────────────────
-            # Original: df[['open','high','low','close','volume']]
-            # Nifty spot index has no traded volume — preserve
-            # zero, never fabricate it (original comment kept).
             timestamps = []
             opens      = []
             highs      = []
             lows       = []
             closes     = []
             volumes    = []
+
             for c in context:
-                # Original uses parse(b[0]).replace(tzinfo=None)
-                ts = datetime.fromisoformat(c[0]) if isinstance(c[0], str) else c[0]
-                if hasattr(ts, 'tzinfo') and ts.tzinfo is not None:
-                    ts = ts.replace(tzinfo=None)
-                timestamps.append(pd.Timestamp(ts))
+                timestamps.append(pd.Timestamp(c[0]))
                 opens.append(float(c[1]))
                 highs.append(float(c[2]))
                 lows.append(float(c[3]))
                 closes.append(float(c[4]))
                 volumes.append(float(c[5]) if len(c) > 5 else 0.0)
-            df = pd.DataFrame({
-                "open"   : opens,
-                "high"   : highs,
-                "low"    : lows,
-                "close"  : closes,
-                "volume" : volumes,
+
+            x_df = pd.DataFrame({
+                "open"  : opens,
+                "high"  : highs,
+                "low"   : lows,
+                "close" : closes,
+                "volume": volumes,
             })
-            # ── x_timestamp: naive datetimes (matches original) ─
-            x = pd.Series(timestamps)
-            # ── y_timestamp: 3 bars × 5 min ahead ────────────
-            # Original: y=pd.Series([x.iloc[-1]+timedelta(minutes=5*i) for i in (1,2,3)])
-            y = pd.Series([
-                x.iloc[-1] + pd.Timedelta(minutes=5 * i)
-                for i in (1, 2, 3)
-            ])
+            x_timestamp = pd.Series(timestamps)
+
+            last_ts      = timestamps[-1]
+            y_timestamps = [
+                last_ts + pd.Timedelta(minutes=5 * i)
+                for i in range(1, KRONOS_FORECAST_BARS + 1)
+            ]
+            y_timestamp = pd.Series(y_timestamps)
+
             print(
                 f"[KRONOS] Running forecast | "
                 f"Context: {len(context)} bars | "
                 f"Last close: ₹{last_close:,.2f} | "
-                f"Horizon: 3 bars (15 min)"
+                f"Horizon: {KRONOS_FORECAST_BARS} bars"
             )
-            # ── Run prediction — matches original exactly ─────
-            # sample_count=3  ← original uses 3
-            # verbose=False   ← original passes this
-            # T=1.0, top_p=0.9, pred_len=3
-            pred = self.predictor.predict(
-                df           = df[['open', 'high', 'low', 'close', 'volume']],
-                x_timestamp  = x,
-                y_timestamp  = y,
-                pred_len     = KRONOS_FORECAST_BARS,   # 3
-                T            = KRONOS_TEMPERATURE,      # 1.0
-                top_p        = KRONOS_TOP_P,            # 0.9
-                sample_count = 3,                       # matches original
-                verbose      = False,                   # matches original
+
+            pred_df = self.predictor.predict(
+                df           = x_df,
+                x_timestamp  = x_timestamp,
+                y_timestamp  = y_timestamp,
+                pred_len     = KRONOS_FORECAST_BARS,
+                T            = KRONOS_TEMPERATURE,
+                top_p        = KRONOS_TOP_P,
+                sample_count = KRONOS_SAMPLES,
+                verbose      = False,
             )
-            print(f"[KRONOS] Prediction output:\n{pred}")
-            # ── Extract return (matches original) ─────────────
-            # Original: value = float(pred['close'].iloc[-1]) /
-            #                   float(df['close'].iloc[-1]) - 1
-            predicted_close = float(pred['close'].iloc[-1])
-            move_pct = predicted_close / float(df['close'].iloc[-1]) - 1
-            # ── Outlier / invalid check (matches original) ────
-            # Original: if not math.isfinite(value) or abs(value)>.05:
-            #               raise RuntimeError('Kronos invalid/outlier forecast')
-            import math
+            print(f"[KRONOS] Prediction output:\n{pred_df}")
+
+            predicted_close = float(pred_df["close"].iloc[-1])
+
+            # ── Outlier check (matches original exactly) ──────
+            move_pct = (predicted_close - last_close) / last_close
             if not math.isfinite(move_pct) or abs(move_pct) > 0.05:
                 print(
-                    f"[KRONOS] ❌ Invalid/outlier forecast: "
-                    f"{move_pct:+.4%} — SKIP"
+                    f"[KRONOS] ⚠️ Outlier detected: "
+                    f"move_pct={move_pct:+.4%} — SKIP"
                 )
                 return self._skip(last_close)
+
             # ── Signal mapping ────────────────────────────────
-            # Your confirmed override: threshold = 0.20%
-            # (Original uses 0.10% / abs(f)<0.001 for no-signal)
-            if move_pct >= KRONOS_SIGNAL_THRESHOLD:       # +0.20%
+            if move_pct >= KRONOS_SIGNAL_THRESHOLD:
                 signal = "STRONG_BULLISH"
-            elif move_pct <= -KRONOS_SIGNAL_THRESHOLD:    # -0.20%
+            elif move_pct <= -KRONOS_SIGNAL_THRESHOLD:
                 signal = "STRONG_BEARISH"
             else:
                 signal = "NEUTRAL"
+
             print(
                 f"[KRONOS] Forecast: {move_pct:+.4%} | "
                 f"Signal: {signal} | "
@@ -285,26 +279,25 @@ class KronosEngine:
                 f"Predicted: ₹{predicted_close:,.2f}"
             )
             return {
-                "signal"     : signal,
-                "move_pct"   : move_pct,
-                "predicted"  : predicted_close,
-                "last_price" : last_close
+                "signal"    : signal,
+                "move_pct"  : move_pct,
+                "predicted" : predicted_close,
+                "last_price": last_close,
             }
+
         except Exception as e:
             print(f"[KRONOS] ❌ Forecast error: {e}")
             import traceback
             traceback.print_exc()
-            # CRITICAL: On failure → SKIP, never fake signal
             self.available = False
             return self._skip(last_close)
 
     def _skip(self, last_price: float) -> dict:
-        """Return a SKIP result"""
         return {
-            "signal"     : "SKIP",
-            "move_pct"   : 0.0,
-            "predicted"  : 0.0,
-            "last_price" : last_price
+            "signal"    : "SKIP",
+            "move_pct"  : 0.0,
+            "predicted" : 0.0,
+            "last_price": last_price,
         }
 
 
@@ -314,207 +307,174 @@ class KronosEngine:
 class UpstoxDataFeed:
     """
     Fetches NIFTY data from Upstox API.
-    Read-only — no order placement here.
 
-    Candle fetching matches original nifty_options_bot.py exactly:
-      - Uses /v3/ historical-candle endpoint (not v2)
-      - Fetches 5-min candles directly (no 1-min aggregation)
-      - History: past 18 calendar days via v3 historical endpoint
-      - Intraday: today's bars via v3 intraday endpoint
-      - Merges both, deduplicates by timestamp, sorts oldest→newest
-      - Filters: only bars where bar_time + 5min <= now (completed)
-      - Takes last 256 → passes to Kronos
+    Candle fetch (matches original nifty_options_bot.py exactly):
+      ✅ v3 endpoint for ALL candle requests
+      ✅ 5-min candles fetched directly — zero aggregation
+      ✅ 18-day history fetch → ~250 completed bars
+      ✅ Intraday fetch → today's bars
+      ✅ Merge both → deduplicate by timestamp
+      ✅ Only keep bars where bar_end_time <= now (completed)
+      ✅ Sort oldest→newest, take last 256
+      ✅ Minimum 120 bars required before Kronos fires
+
+    Spot / Option LTP:
+      ✅ v2 market-quote/ltp (unchanged, confirmed working)
+      ✅ KeyError fix: next(iter(data["data"].values()))
     """
+
     def __init__(self, access_token: str):
         self.access_token       = access_token
         self.headers            = {
-            "Authorization" : f"Bearer {access_token}",
-            "Accept"        : "application/json"
+            "Authorization": f"Bearer {access_token}",
+            "Accept"       : "application/json",
         }
         self._candle_cache      = []
         self._last_candle_fetch = None
 
-    def _parse_ts(self, s):
-        """Parse ISO timestamp string to IST-aware datetime."""
-        return datetime.fromisoformat(s).astimezone(IST)
-
     def get_nifty_candles(self) -> list:
         """
-        Fetch NIFTY 5-min candles — 18-day history + today intraday.
+        Fetch NIFTY 5-min candles.
 
-        Matches original nifty_options_bot.py candles() + forecast():
+        Step 1 — History (v3):
+          GET /v3/historical-candle/{key}/minutes/5/{yesterday}/{18d_ago}
+          Returns ~250 completed bars from prior trading days.
 
-        STEP 1 — Historical (past 18 calendar days):
-          Endpoint: GET /v3/historical-candle/{key}/minutes/5/{end}/{start}
-          end   = yesterday (t.date() - 1 day)
-          start = 18 days ago (t.date() - 18 days)
-          Returns ~252 completed 5-min bars across ~4 trading days
-          → This alone gives Kronos enough bars from day one
+        Step 2 — Intraday (v3):
+          GET /v3/historical-candle/intraday/{key}/minutes/5
+          Returns today's completed 5-min bars.
 
-        STEP 2 — Today's intraday:
-          Endpoint: GET /v3/historical-candle/intraday/{key}/minutes/5
-          Returns today's 5-min bars so far
+        Step 3 — Merge:
+          Deduplicate by timestamp.
+          Discard any bar whose bar_end_time > now (incomplete).
+          Sort oldest→newest. Take last 256.
 
-        STEP 3 — Merge exactly as original:
-          rows = {b[0]:b for b in history+intraday
-                  if parse(b[0])+timedelta(minutes=5)<=now}
-          bars = [rows[k] for k in sorted(rows)][-256:]
-
-        STEP 4 — Return up to 256 completed bars oldest→newest
-
-        ✅ Cache: 55 seconds
-        ✅ v3 API (original uses v3 for all candle endpoints)
-        ✅ 5-min candles directly (no 1-min aggregation)
-        ✅ URL-encoded instrument key
+        ✅ Cache: 55 seconds — avoids flooding API
+        ✅ Returns full OHLCV list oldest → newest
         """
-        now_ist = datetime.now(IST)
+        now = datetime.now(IST)
 
-        # ── Return fresh cache if still valid ─────────────────
         if (
             self._last_candle_fetch and
-            (now_ist - self._last_candle_fetch).seconds < 55
+            (now - self._last_candle_fetch).total_seconds() < 55
         ):
             return self._candle_cache
 
         encoded_key = quote(NIFTY_SPOT_KEY, safe="")
-        all_bars    = {}  # timestamp → bar (dedup by timestamp)
+        today       = now.date()
+        yesterday   = today - timedelta(days=1)
+        start_date  = today - timedelta(days=18)
 
-        # ──────────────────────────────────────────────────────
-        # STEP 1: Historical 5-min candles — past 18 calendar days
-        # Original:
-        #   end   = (t.date() - timedelta(days=1)).isoformat()
-        #   start = (t.date() - timedelta(days=18)).isoformat()
-        #   path  = f'/v3/historical-candle/{encoded}/minutes/5/{end}/{start}'
-        # ──────────────────────────────────────────────────────
+        # ── Step 1: Historical candles (last 18 days) ─────────
+        history_url = (
+            f"{UPSTOX_V3_URL}/historical-candle/"
+            f"{encoded_key}/minutes/5/"
+            f"{yesterday.strftime('%Y-%m-%d')}/"
+            f"{start_date.strftime('%Y-%m-%d')}"
+        )
+        history_bars = []
         try:
-            end_date   = (now_ist.date() - timedelta(days=1)).isoformat()
-            start_date = (now_ist.date() - timedelta(days=18)).isoformat()
-            hist_url   = (
-                f"{UPSTOX_V3_URL}/historical-candle/"
-                f"{encoded_key}/minutes/5/{end_date}/{start_date}"
-            )
             resp = requests.get(
-                hist_url, headers=self.headers, timeout=15
+                history_url, headers=self.headers, timeout=10
             )
             if resp.status_code == 200:
-                body = resp.json()
-                if body.get("status") == "success":
-                    hist_bars = body["data"]["candles"]
-                    for b in hist_bars:
-                        all_bars[b[0]] = b
-                    print(
-                        f"[DATA] ✅ Historical 5min: "
-                        f"{len(hist_bars)} bars "
-                        f"({start_date} → {end_date})"
-                    )
-                else:
-                    print(
-                        f"[DATA] ⚠️ Historical response not success: "
-                        f"{body.get('status')}"
-                    )
+                history_bars = resp.json()["data"]["candles"]
+                print(
+                    f"[DATA] ✅ Historical 5min: "
+                    f"{len(history_bars)} bars "
+                    f"({start_date} → {yesterday})"
+                )
             else:
                 print(
-                    f"[DATA] ⚠️ Historical fetch: "
+                    f"[DATA] ❌ History fetch: "
                     f"HTTP {resp.status_code} | "
-                    f"{resp.text[:150]}"
+                    f"{resp.text[:200]}"
                 )
         except Exception as e:
-            print(f"[DATA] ⚠️ Historical fetch error: {e}")
+            print(f"[DATA] ❌ History fetch error: {e}")
 
-        # ──────────────────────────────────────────────────────
-        # STEP 2: Today's intraday 5-min candles
-        # Original:
-        #   path = f'/v3/historical-candle/intraday/{encoded}/minutes/5'
-        # ──────────────────────────────────────────────────────
+        # ── Step 2: Intraday candles (today) ──────────────────
+        intraday_url = (
+            f"{UPSTOX_V3_URL}/historical-candle/"
+            f"intraday/{encoded_key}/minutes/5"
+        )
+        intraday_bars = []
         try:
-            intraday_url = (
-                f"{UPSTOX_V3_URL}/historical-candle/"
-                f"intraday/{encoded_key}/minutes/5"
-            )
             resp = requests.get(
                 intraday_url, headers=self.headers, timeout=10
             )
             if resp.status_code == 200:
-                body = resp.json()
-                if body.get("status") == "success":
-                    intraday_bars = body["data"]["candles"]
-                    for b in intraday_bars:
-                        all_bars[b[0]] = b
-                    print(
-                        f"[DATA] ✅ Intraday 5min: "
-                        f"{len(intraday_bars)} bars today"
-                    )
-                else:
-                    print(
-                        f"[DATA] ⚠️ Intraday response not success: "
-                        f"{body.get('status')}"
-                    )
+                intraday_bars = resp.json()["data"]["candles"]
+                print(
+                    f"[DATA] ✅ Intraday 5min: "
+                    f"{len(intraday_bars)} bars today"
+                )
             else:
                 print(
-                    f"[DATA] ⚠️ Intraday fetch: "
+                    f"[DATA] ❌ Intraday fetch: "
                     f"HTTP {resp.status_code} | "
-                    f"{resp.text[:150]}"
+                    f"{resp.text[:200]}"
                 )
         except Exception as e:
-            print(f"[DATA] ⚠️ Intraday fetch error: {e}")
+            print(f"[DATA] ❌ Intraday fetch error: {e}")
+
+        # ── Step 3: Merge — only completed bars ───────────────
+        # Upstox returns newest-first → merge both lists
+        all_bars = history_bars + intraday_bars
 
         if not all_bars:
-            print("[DATA] ❌ Zero 5-min bars from both sources")
+            print("[DATA] ❌ No candle data received")
             return self._candle_cache
 
-        # ──────────────────────────────────────────────────────
-        # STEP 3: Filter completed bars + sort + take last 256
-        # Matches original exactly:
-        #   rows = {b[0]:b for b in history+intraday
-        #           if parse(b[0])+timedelta(minutes=5)<=t}
-        #   bars = [rows[k] for k in sorted(rows)][-256:]
-        # ──────────────────────────────────────────────────────
-        completed = {}
-        for ts_str, b in all_bars.items():
+        # Deduplicate by timestamp.
+        # Keep bar only if bar_end_time (bar_ts + 5min) <= now.
+        merged = {}
+        for b in all_bars:
+            ts_str = b[0]
             try:
-                bar_time = self._parse_ts(ts_str)
-                if bar_time + timedelta(minutes=5) <= now_ist:
-                    completed[ts_str] = b
+                bar_ts     = pd.Timestamp(ts_str).tz_localize(IST) \
+                             if pd.Timestamp(ts_str).tzinfo is None \
+                             else pd.Timestamp(ts_str).astimezone(IST)
+                bar_end    = bar_ts + timedelta(minutes=5)
+                now_aware  = now if now.tzinfo else \
+                             IST.localize(now)
+                if bar_end <= now_aware:
+                    merged[ts_str] = b
             except Exception:
-                pass  # skip unparseable timestamps
+                merged[ts_str] = b   # keep on parse error
 
-        # Sort by timestamp string (ISO strings sort lexicographically)
-        # Take last 256 — matches original [-256:]
+        # Sort oldest → newest, take last 256
         sorted_bars = [
-            completed[k]
-            for k in sorted(completed)
-        ][-KRONOS_CONTEXT_BARS:]  # [-256:]
+            merged[k]
+            for k in sorted(merged.keys())
+        ]
+        candles = sorted_bars[-KRONOS_CONTEXT_BARS:]
 
-        # ── Cache and log ──────────────────────────────────────
-        self._candle_cache      = sorted_bars
-        self._last_candle_fetch = now_ist
+        self._candle_cache      = candles
+        self._last_candle_fetch = now
 
-        if sorted_bars:
-            latest    = sorted_bars[-1]
-            n         = len(sorted_bars)
-            kronos_ok = (
+        if candles:
+            latest = candles[-1]
+            kronos_ready = (
                 "✅ KRONOS CAN FIRE"
-                if n >= KRONOS_MIN_CONTEXT
-                else f"❌ NEED {KRONOS_MIN_CONTEXT - n} MORE BARS"
+                if len(candles) >= KRONOS_MIN_CONTEXT
+                else f"⚠️ Need {KRONOS_MIN_CONTEXT - len(candles)} more bars"
             )
             print(
-                f"[DATA] ✅ {n} x5min candles "
+                f"[DATA] ✅ {len(candles)} x5min candles "
                 f"(merged history+intraday) | "
                 f"Latest close: ₹{float(latest[4]):,.2f} | "
-                f"{kronos_ok}"
+                f"{kronos_ready}"
             )
         else:
-            print("[DATA] ⚠️ No completed 5-min bars after filtering")
+            print("[DATA] ⚠️ Zero completed candles after merge")
 
-        return sorted_bars
+        return candles
 
     def get_nifty_spot(self) -> float:
         """
-        Current NIFTY spot LTP.
-        ✅ FIX: Upstox response key uses colon separator
-        Request : NSE_INDEX|Nifty 50
-        Response: NSE_INDEX:Nifty 50
-        Solution: grab first item from data dict directly
+        Current NIFTY spot LTP via v2 market-quote/ltp.
+        ✅ Fix: use first value from response dict (key separator varies)
         """
         url    = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params = {"instrument_key": NIFTY_SPOT_KEY}
@@ -524,20 +484,18 @@ class UpstoxDataFeed:
                 params=params, timeout=5
             )
             if resp.status_code == 200:
-                data = resp.json()
-                # ✅ Use first value regardless of key format
+                data       = resp.json()
                 first_item = next(iter(data["data"].values()))
-                ltp = float(first_item["last_price"])
-                return ltp
+                return float(first_item["last_price"])
         except Exception as e:
             print(f"[DATA] ❌ Spot error: {e}")
         return 0.0
 
     def get_option_ltp(
         self,
-        strike    : int,
-        direction : str,
-        expiry    : str
+        strike   : int,
+        direction: str,
+        expiry   : str
     ) -> float:
         """
         Get LTP for specific NIFTY option.
@@ -548,6 +506,7 @@ class UpstoxDataFeed:
             exp_code = exp_dt.strftime("%y%m%d")
         except Exception:
             exp_code = expiry.replace("-", "")
+
         inst_key = f"NFO_OPT|NIFTY{exp_code}{strike}{direction}"
         url      = f"{UPSTOX_BASE_URL}/market-quote/ltp"
         params   = {"instrument_key": inst_key}
@@ -557,10 +516,9 @@ class UpstoxDataFeed:
                 params=params, timeout=5
             )
             if resp.status_code == 200:
-                data = resp.json()
-                # ✅ Use first value regardless of key format
+                data       = resp.json()
                 first_item = next(iter(data["data"].values()))
-                ltp = float(first_item["last_price"])
+                ltp        = float(first_item["last_price"])
                 print(
                     f"[DATA] Option LTP: "
                     f"{strike} {direction} = ₹{ltp:.2f}"
@@ -601,29 +559,28 @@ class MainEngine:
     ✅ Runs signal check + price monitor every 60 seconds.
     Ties Kronos → Data → Risk → Paper/Live → Telegram → Log
     """
+
     def __init__(self, cli_live_flag: bool = False):
         print("\n" + "=" * 55)
         print("  🤖 KRONOS-MINI NIFTY OPTIONS BUYING BOT")
         print(f"  Started: {format_ist()}")
         print("=" * 55 + "\n")
-        # ── Validate all GitHub Secrets first ─────────────────
+
         try:
             validate_config()
         except ValueError as e:
             print(f"\n❌ CONFIG ERROR:\n{e}")
             sys.exit(1)
-        # ── Initialize components ─────────────────────────────
+
         self.kronos       = KronosEngine()
         self.data_feed    = UpstoxDataFeed(
-            access_token  = UPSTOX_ACCESS_TOKEN
+            access_token=UPSTOX_ACCESS_TOKEN
         )
         self.paper_trader = PaperTrader()
         self.live_trader  = LiveTrader()
-        # ── Live gate check ───────────────────────────────────
+
         if not PAPER_MODE and cli_live_flag:
-            is_live = self.live_trader.check_all_gates(
-                cli_live_flag
-            )
+            is_live = self.live_trader.check_all_gates(cli_live_flag)
             if not is_live:
                 print(
                     "[MAIN] ⚠️ Live gates failed — "
@@ -631,15 +588,15 @@ class MainEngine:
                 )
         else:
             print("[MAIN] 📄 Running in PAPER MODE (default)")
-        # ── Expiry ────────────────────────────────────────────
+
         self.expiry_str = (
             self.data_feed.get_nearest_tuesday_expiry()
         )
-        # ── State ─────────────────────────────────────────────
+
         self.nifty_open            = 0.0
         self.last_signal_direction = None
         self.last_signal_time      = None
-        # ── Startup alert ─────────────────────────────────────
+
         alert_bot_started(
             capital    = TOTAL_CAPITAL,
             paper_mode = PAPER_MODE
@@ -651,7 +608,6 @@ class MainEngine:
         )
 
     def _get_direction(self, signal: str):
-        """Map Kronos signal to CE or PE"""
         if signal == "STRONG_BULLISH":
             return "CE"
         if signal == "STRONG_BEARISH":
@@ -659,12 +615,10 @@ class MainEngine:
         return None
 
     def _is_trading_time(self) -> bool:
-        """Check if current IST time is within trading window"""
         now_time = datetime.now(IST).time()
         return TRADE_START_TIME <= now_time <= TRADE_END_TIME
 
     def _is_square_off_time(self) -> bool:
-        """Check if 3:15 PM IST or later"""
         now_time = datetime.now(IST).time()
         return now_time >= SQUARE_OFF_TIME
 
@@ -692,16 +646,16 @@ class MainEngine:
 
     def _run_one_cycle(self) -> bool:
         """
-        ✅ MAIN 60-SECOND CYCLE:
-        1. Check if 3:15 PM → square off
+        MAIN 60-SECOND CYCLE:
+        1. Check if 3:15 PM → square off → end session
         2. If open position → monitor SL/T1/T2/trail
-        3. If no position → run Kronos + enter trade
-        Returns True if session should end (3:15 PM hit)
+        3. If no position → Kronos forecast → enter trade
+        Returns True if session should end.
         """
         now     = datetime.now(IST)
         now_str = now.strftime("%I:%M:%S %p IST")
 
-        # ── SQUARE-OFF CHECK (3:15 PM) ───────────────────────
+        # ── 3:15 PM SQUARE-OFF ────────────────────────────────
         if self._is_square_off_time():
             pos = self.paper_trader.risk_manager.open_position
             if pos and pos.is_open:
@@ -715,9 +669,9 @@ class MainEngine:
                     current_premium = exit_px,
                     spot_price      = spot
                 )
-            return True  # End session
+            return True
 
-        # ── PRICE MONITOR (open position) ────────────────────
+        # ── PRICE MONITOR (open position) ─────────────────────
         pos = self.paper_trader.risk_manager.open_position
         if pos and pos.is_open:
             current_premium = self.data_feed.get_option_ltp(
@@ -733,20 +687,20 @@ class MainEngine:
                 print("[MAIN] ⚠️ Price fetch failed — holding")
             return False
 
-        # ── SIGNAL CHECK (no open position) ──────────────────
+        # ── SIGNAL CHECK (no open position) ───────────────────
         if not self._is_trading_time():
             print(f"[MAIN] ⏰ {now_str} — Outside signal hours")
             return False
 
-        # Fetch candles — v3, 18-day history + intraday, 5-min
+        # Fetch merged history + intraday 5-min candles
         candles = self.data_feed.get_nifty_candles()
         if not candles:
             print("[MAIN] ❌ No candle data — skipping cycle")
             return False
 
-        # Track market open price (close of first candle)
+        # Track market open price
         if self.nifty_open == 0.0:
-            self.nifty_open = float(candles[0][4])
+            self.nifty_open = candles[0][4]
 
         # Run Kronos forecast
         result   = self.kronos.forecast(candles)
@@ -779,7 +733,7 @@ class MainEngine:
         if (
             self.last_signal_direction == direction and
             self.last_signal_time and
-            (now - self.last_signal_time).seconds < 300
+            (now - self.last_signal_time).total_seconds() < 300
         ):
             print(
                 f"[MAIN] ⏳ Duplicate {direction} — "
@@ -803,11 +757,9 @@ class MainEngine:
             f"Spot ₹{spot:,.2f}"
         )
 
-        # Record for duplicate check
         self.last_signal_direction = direction
         self.last_signal_time      = now
 
-        # Execute trade
         if PAPER_MODE:
             self.paper_trader.on_kronos_signal(
                 signal        = signal,
@@ -832,7 +784,7 @@ class MainEngine:
 
     def run(self):
         """
-        ✅ MAIN LOOP:
+        MAIN LOOP:
         - Wait for market open (9:15 AM IST)
         - Run one cycle every 60 seconds
         - Send EOD summary at 3:20 PM IST
@@ -873,7 +825,6 @@ class MainEngine:
             except Exception as e:
                 print(f"[MAIN] ❌ Cycle error: {e}")
 
-            # ✅ Wait exactly 60 seconds before next cycle
             print(
                 f"[MAIN] ⏳ Next cycle in "
                 f"{SIGNAL_INTERVAL_SECONDS}s | "
