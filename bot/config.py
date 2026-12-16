@@ -39,7 +39,7 @@ KRONOS_TOP_P            = 0.9
 
 # ✅ 0.20% threshold (overrides original 0.10%)
 # Filters noise better for Kronos-mini 4.1M / 15-min horizon
-KRONOS_SIGNAL_THRESHOLD = 0.0020    # 0.20% min move to generate signal
+KRONOS_SIGNAL_THRESHOLD = 0.0015    # 0.15% min move to generate signal
 
 # ✅ Discard forecasts older than 3 minutes
 KRONOS_FORECAST_MAX_AGE = 180       # seconds (3 minutes)
