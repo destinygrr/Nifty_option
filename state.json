@@ -1175,6 +1175,11 @@
       "id": "error-2026121820-1",
       "text": "Nifty bot data/processing issue: Upstox HTTP 401; check token/data permissions. No invented signals. Retrying.",
       "sent": true
+    },
+    {
+      "id": "error-2026121822-1",
+      "text": "Nifty bot data/processing issue: Upstox HTTP 401; check token/data permissions. No invented signals. Retrying.",
+      "sent": true
     }
   ],
   "learner": {
